@@ -118,8 +118,39 @@ footer{text-align:center;color:var(--mute);font-size:11.5px;padding:20px 14px 34
 const $=(s)=>document.querySelector(s);
 const money=(v)=>'$'+Math.round(v).toLocaleString('en-US');
 const num=(v)=>(+v).toLocaleString('vi-VN');
-const S={meta:null,C:{},st:null,ml:null,th:null,charts:{},profCache:{}};
+const S={meta:null,C:{},st:null,ml:null,th:null,charts:{},shardCache:{},titleCache:{}};
 const F={dept:'all',gender:'all',title:'all',hireFrom:'',hireTo:'',ageMin:'',ageMax:'',salMin:'',salMax:'',period:'',asof:''};
+const TA={Uint8:Uint8Array,Uint16:Uint16Array,Int16:Int16Array,Uint32:Uint32Array,Int32:Int32Array};
+
+// giải nén .gz (bỏ qua nếu CDN đã tự giải nén - nhận biết qua magic byte 1f 8b)
+async function unzip(ab){
+  const m=new Uint8Array(ab,0,2);
+  if(m[0]!==0x1f||m[1]!==0x8b) return ab;
+  return await new Response(new Blob([ab]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+// ngày được mã hoá thành số ngày kể từ 1985-01-01 (65535 = đang hiệu lực)
+const EPOCH=Date.UTC(1985,0,1),DAYMS=86400000;
+const CURN=()=>S.meta.curSentinel;
+const n2d=(n)=>n===CURN()?'9999-01-01':new Date(EPOCH+n*DAYMS).toISOString().slice(0,10);
+const n2y=(n)=>n===CURN()?'nay':String(new Date(EPOCH+n*DAYMS).getUTCFullYear());
+
+// nạp shard lịch sử chứa nhân viên (chỉ ~108KB, cache lại)
+async function loadShard(id){
+  const sid=Math.floor(id/S.meta.hist.shard);
+  if(S.shardCache[sid])return S.shardCache[sid];
+  const r=await fetch('data/hist/'+sid+'.json.gz'); if(!r.ok)throw new Error('shard '+sid+' không có');
+  const buf=await unzip(await r.arrayBuffer());
+  const obj=JSON.parse(new TextDecoder().decode(buf));
+  S.shardCache[sid]=obj; return obj;
+}
+// nạp gói cột của một chức danh (để phân trang đầy đủ)
+async function loadTitle(t){
+  if(S.titleCache[t])return S.titleCache[t];
+  const info=S.th.index.find(x=>x.title===t); if(!info)throw new Error('không có chức danh '+t);
+  const buf=await unzip(await fetch('data/titles/'+info.file).then(r=>r.arrayBuffer()));
+  const C={}; info.layout.forEach(L=>{C[L.name]=new TA[L.type](buf.slice(L.offset,L.offset+L.bytes*info.n));});
+  const o={C,n:info.n,summary:info.summary}; S.titleCache[t]=o; return o;
+}
 
 async function boot(){
   const bar=$('#bootbar'),msg=$('#bootmsg');
@@ -277,9 +308,28 @@ function filterBar(){
       <div class="fg"><label>Chức danh</label><select id="f-title"><option value="all">Tất cả</option>${D.titles.map(t=>`<option value="${t}">${t}</option>`).join('')}</select></div>
       <div class="fg"><label>Dải tuổi</label><select id="f-age"><option value="">Tất cả</option><option value="0,39">Dưới 40</option><option value="40,44">40-44</option><option value="45,49">45-49</option><option value="50,99">50+</option></select></div>
       <div class="fg"><label>Dải lương</label><select id="f-sal"><option value="">Tất cả</option><option value="0,59999">Dưới $60k</option><option value="60000,79999">$60k-80k</option><option value="80000,99999">$80k-100k</option><option value="100000,999999">Trên $100k</option></select></div>
+      <div class="fg"><label>Năm tuyển từ</label><select id="f-hf"><option value="">-</option>${YRS.map(y=>`<option value="${y}">${y}</option>`).join('')}</select></div>
+      <div class="fg"><label>Đến</label><select id="f-ht"><option value="">-</option>${YRS.map(y=>`<option value="${y}">${y}</option>`).join('')}</select></div>
       <div class="fg"><label>Giai đoạn</label><select id="f-period"><option value="">Toàn bộ (1985-2002)</option><option value="1985,1997">Mở rộng (1985-1997)</option><option value="1998,2002">Suy giảm (1998-2002)</option><option value="1985,1991">Bùng nổ (1985-1991)</option></select></div>
-      <div class="fg"><label>&nbsp;</label><button class="btn gray" id="f-reset">Đặt lại</button></div>
+      <div class="fg"><label>Xem tại năm</label><select id="f-asof"><option value="">Hiện tại (2002)</option><option value="1997">Cuối 1997 (mở rộng)</option><option value="1991">Cuối 1991 (bùng nổ)</option></select></div>
+      <div class="fg"><label>&nbsp;</label><div style="display:flex;gap:6px"><button class="btn gray" id="f-reset">Đặt lại</button><button class="btn" id="f-csv">CSV</button></div></div>
     </div></div>`;
+}
+const YRS=Array.from({length:16},(_,i)=>1985+i);
+// xuất CSV ngay trên trình duyệt (không cần server)
+function exportCsv(){
+  const ix=idxFilter(),C_=S.C,D=S.meta.dicts;
+  const head=['emp_no','ho_ten','gioi_tinh','tuoi','tham_nien','nam_tuyen','chuc_danh','phong_ban','luong','tang_truong_pct','so_thang_chuc','peer_z','rui_ro','lech_fair_pay'];
+  const lines=[head.join(',')];
+  const lim=Math.min(ix.length,50000);
+  for(let j=0;j<lim;j++){const i=ix[j];
+    lines.push([C_.emp_no[i],'"'+nameOf(i)+'"',C_.gender[i]?'M':'F',C_.age[i],(C_.tenure[i]/100).toFixed(2),
+      C_.hire_year[i]+1985,'"'+titleOf(i)+'"','"'+deptOf(i)+'"',C_.salary[i],(C_.growth[i]/10).toFixed(1),
+      C_.promos[i],(C_.peerz[i]/100).toFixed(2),C_.risk[i],C_.fairres[i]].join(','));
+  }
+  const blob=new Blob(['﻿'+lines.join('\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=`nhan_su_${new Date().toISOString().slice(0,10)}.csv`;a.click();URL.revokeObjectURL(a.href);
 }
 function bindFilters(){
   const on=(id,fn)=>{const e=document.getElementById(id);if(e)e.addEventListener('change',fn);};
@@ -289,8 +339,13 @@ function bindFilters(){
   on('f-age',e=>{const[a,b]=(e.target.value||',').split(',');F.ageMin=a||'';F.ageMax=b||'';vOverview(true)});
   on('f-sal',e=>{const[a,b]=(e.target.value||',').split(',');F.salMin=a||'';F.salMax=b||'';vOverview(true)});
   on('f-period',e=>{F.period=e.target.value;vOverview(true)});
+  on('f-hf',e=>{F.hireFrom=e.target.value;vOverview(true)});
+  on('f-ht',e=>{F.hireTo=e.target.value;vOverview(true)});
+  on('f-asof',e=>{F.asof=e.target.value;vOverview(true)});
   const r=document.getElementById('f-reset');
   if(r)r.onclick=()=>{Object.keys(F).forEach(k=>F[k]=(k==='dept'||k==='gender'||k==='title')?'all':'');show('overview')};
+  const cv=document.getElementById('f-csv');
+  if(cv)cv.onclick=exportCsv;
 }
 function vOverview(keep){
   if(!keep){
@@ -413,7 +468,8 @@ function vActions(){
 // ---------------- NHÂN VIÊN 360 ----------------
 function vEmployee(){
   $('#main').innerHTML=`<div class="card"><h3>Tra cứu nhân viên</h3>
-    <div class="cap">Nhập mã hoặc tên. Bản web công khai dựng sẵn hồ sơ đầy đủ cho <b>${S.meta.profileIds.length}</b> nhân sự nổi bật (watchlist, bất thường lương, tăng lương cao).</div>
+    <div class="cap">Nhập <b>mã</b> (tra được cả 300.024 người, kể cả đã nghỉ) hoặc <b>tên</b> (gợi ý trong 240.124 người đang làm).
+      Lịch sử lương/chức danh đầy đủ tải theo từng phần nhỏ, chỉ khoảng 100 KB mỗi lượt.</div>
     <div class="frow" style="display:grid"><div class="fg" style="grid-column:span 2"><label>Mã hoặc tên</label><input id="empQ" placeholder="ví dụ 10001 hoặc Georgi"></div></div>
     <div id="sug"></div></div><div id="empBox"></div>`;
   const q=$('#empQ');
@@ -423,84 +479,116 @@ function vEmployee(){
     for(let i=0;i<S.meta.n&&hits.length<12;i++){
       if(String(C_.emp_no[i]).startsWith(s)||nameOf(i).toLowerCase().includes(s))hits.push(i);
     }
-    $('#sug').innerHTML=hits.length?`<div class="tw"><table><tbody>${hits.map(i=>`<tr data-emp="${C_.emp_no[i]}"><td><b>${nameOf(i)}</b></td><td class="mono">#${C_.emp_no[i]}</td><td>${titleOf(i)}</td><td>${deptOf(i)}</td><td class="r">${money(C_.salary[i])}</td></tr>`).join('')}</tbody></table></div>`:'<div class="cap">Không tìm thấy.</div>';
+    // nếu gõ đúng một mã số -> cho mở trực tiếp (kể cả nhân viên đã nghỉ, không nằm trong gợi ý)
+    const direct=/^\d{4,6}$/.test(s)&&!hits.some(i=>String(C_.emp_no[i])===s)
+      ? `<tr data-emp="${s}"><td colspan="5"><b>Mở hồ sơ #${s}</b> <span style="color:var(--mute)">(tra trực tiếp theo mã, gồm cả người đã nghỉ)</span></td></tr>`:'';
+    $('#sug').innerHTML=(hits.length||direct)?`<div class="tw"><table><tbody>${direct}${hits.map(i=>`<tr data-emp="${C_.emp_no[i]}"><td><b>${nameOf(i)}</b></td><td class="mono">#${C_.emp_no[i]}</td><td>${titleOf(i)}</td><td>${deptOf(i)}</td><td class="r">${money(C_.salary[i])}</td></tr>`).join('')}</tbody></table></div>`:'<div class="cap">Không tìm thấy.</div>';
     document.querySelectorAll('#sug tr[data-emp]').forEach(tr=>tr.onclick=()=>openEmp(tr.dataset.emp));
   });
 }
+// chỉ mục mã -> dòng trong gói cột (dựng một lần, để tra nhanh)
+function empIndex(){
+  if(S.empIdx)return S.empIdx;
+  const m=new Map();for(let i=0;i<S.meta.n;i++)m.set(S.C.emp_no[i],i);
+  S.empIdx=m;return m;
+}
 async function openEmp(id){
+  id=+id;
   if(CUR!=='employee'){show('employee');}
   const box=$('#empBox')||$('#main');
   box.innerHTML='<div class="card"><div class="cap">Đang tải hồ sơ...</div></div>';
-  let p=S.profCache[id];
-  if(!p){
-    try{p=await fetch('data/profiles/'+id+'.json').then(r=>{if(!r.ok)throw 0;return r.json()});S.profCache[id]=p;}
-    catch(e){
-      // không có hồ sơ dựng sẵn -> hiển thị tóm tắt từ gói dữ liệu cột
-      const C_=S.C;let idx=-1;for(let i=0;i<S.meta.n;i++)if(C_.emp_no[i]==id){idx=i;break;}
-      if(idx<0){box.innerHTML='<div class="card"><div class="cap">Không tìm thấy nhân viên.</div></div>';return;}
-      box.innerHTML=`<div class="card"><h3>${nameOf(idx)} <span class="mono" style="color:var(--mute);font-weight:400">#${id}</span></h3>
-        <div class="cap">Hồ sơ tóm tắt. Lịch sử lương/chức danh đầy đủ chỉ có trên máy chủ nội bộ (bản web dựng sẵn ${S.meta.profileIds.length} hồ sơ nổi bật).</div>
-        <div class="ps"><div><div class="l">Chức danh</div><div class="v" style="font-size:14px">${titleOf(idx)}</div></div>
-        <div><div class="l">Phòng ban</div><div class="v" style="font-size:14px">${deptOf(idx)}</div></div>
-        <div><div class="l">Lương</div><div class="v">${money(C_.salary[idx])}</div></div>
-        <div><div class="l">Tăng lương</div><div class="v">${(C_.growth[idx]/10).toFixed(1)}%</div></div>
-        <div><div class="l">Thâm niên</div><div class="v">${(C_.tenure[idx]/100).toFixed(1)}y</div></div>
-        <div><div class="l">Tuổi</div><div class="v">${C_.age[idx]}</div></div>
-        <div><div class="l">Rủi ro nghỉ</div><div class="v" style="color:${riskColor(C_.risk[idx])}">${C_.risk[idx]}/100</div></div></div></div>`;
-      return;
-    }
-  }
-  const rc=riskColor(p.risk_score);
+  let rec=null;
+  try{ rec=(await loadShard(id))[id]; }catch(e){}
+  if(!rec){box.innerHTML=`<div class="card"><div class="cap">Không tìm thấy nhân viên #${id}.</div></div>`;return;}
+  const ci=empIndex().get(id), active=ci!==undefined;
+  const sal=rec.s, first=sal.length?sal[0][0]:0, last=sal.length?sal[sal.length-1][0]:0;
+  const growth=first?+((last-first)/first*100).toFixed(1):0;
+  const curT=rec.t.length?rec.t[rec.t.length-1][0]:'—', curD=rec.d.length?rec.d[rec.d.length-1][0]:'—';
+  const exitN=rec.d.length?Math.max(...rec.d.map(x=>x[2])):CURN();
+  const tenure=((Math.min(exitN,d2num(S.meta.snapshot))-d2num(rec.h))/365.25).toFixed(1);
+  const age=new Date(S.meta.snapshot).getUTCFullYear()-new Date(rec.b).getUTCFullYear();
+  const rk=active?S.C.risk[ci]:null, fr=active?S.C.fairres[ci]:null, pz=active?(S.C.peerz[ci]/100).toFixed(2):null;
   box.innerHTML=`<div class="card">
-    <h3>${p.name} <span class="mono" style="color:var(--mute);font-weight:400">#${p.emp_no}</span></h3>
-    <div class="cap">${p.gender==='M'?'Nam':'Nữ'} · sinh ${p.birth_date} · tuyển ${p.hire_date}</div>
+    <h3>${rec.n} <span class="mono" style="color:var(--mute);font-weight:400">#${id}</span>
+      <span class="tag" style="background:${active?'#e3f1e5':'#f3f4f6'};color:${active?'#1b5e20':'#55607a'};margin-left:6px">${active?'Đang làm việc':'Đã nghỉ '+n2y(exitN)}</span></h3>
+    <div class="cap">${rec.g==='M'?'Nam':'Nữ'} · sinh ${rec.b} · tuyển ${rec.h}</div>
     <div class="ps">
-      <div><div class="l">Chức danh</div><div class="v" style="font-size:14px">${p.current.title}</div></div>
-      <div><div class="l">Phòng ban</div><div class="v" style="font-size:14px">${p.current.dept}</div></div>
-      <div><div class="l">Lương</div><div class="v">${money(p.current.salary)}</div></div>
-      <div><div class="l">Tăng lương</div><div class="v" style="color:${p.growth_pct>=25?'#16a34a':(p.growth_pct<10?'#dc2626':'#233048')}">${p.growth_pct}%</div></div>
-      <div><div class="l">Thâm niên</div><div class="v">${p.tenure}y</div></div>
-      <div><div class="l">Rủi ro nghỉ</div><div class="v" style="color:${rc}">${p.risk_score}/100</div></div>
+      <div><div class="l">Chức danh</div><div class="v" style="font-size:14px">${curT}</div></div>
+      <div><div class="l">Phòng ban</div><div class="v" style="font-size:14px">${curD}</div></div>
+      <div><div class="l">Lương ${active?'hiện tại':'cuối'}</div><div class="v">${money(last)}</div></div>
+      <div><div class="l">Tăng trưởng lương</div><div class="v" style="color:${growth>=25?'#16a34a':(growth<10?'#dc2626':'#233048')}">${growth}%</div></div>
+      <div><div class="l">Thâm niên</div><div class="v">${tenure}y</div></div>
+      <div><div class="l">Tuổi</div><div class="v">${age}</div></div>
+      ${rk!=null?`<div><div class="l">Rủi ro nghỉ</div><div class="v" style="color:${riskColor(rk)}">${rk}/100</div></div>`:''}
     </div>
-    <div class="insight">So với mô hình lương công bằng: <b style="color:${p.fair_residual<0?'#dc2626':'#16a34a'}">${p.fair_residual>0?'+':''}${money(p.fair_residual)}</b> · z-score so nhóm ngang hàng <b>${p.peer_z}</b>.</div>
+    ${fr!=null?`<div class="insight">So với mô hình lương công bằng: <b style="color:${fr<0?'#dc2626':'#16a34a'}">${fr>0?'+':''}${money(fr)}</b> · z-score so nhóm ngang hàng <b>${pz}</b>.</div>`
+      :`<div class="insight">Nhân viên đã nghỉ việc - không có điểm rủi ro/fair-pay (các chỉ số này chỉ tính cho người đang làm).</div>`}
     <div class="prof">
-      <div><div class="cap"><b>Lịch sử lương</b> (${p.salaries.length} lần điều chỉnh)</div><div id="c_emp" class="chart" style="height:260px"></div></div>
+      <div><div class="cap"><b>Lịch sử lương</b> (${sal.length} lần điều chỉnh)</div><div id="c_emp" class="chart" style="height:260px"></div></div>
       <div><div class="cap"><b>Lịch sử nghề nghiệp</b></div><div class="tl">
-        ${p.titles.map(t=>`<div><span class="yr">${t.from_date.slice(0,4)} → ${t.to_date==='9999-01-01'?'nay':t.to_date.slice(0,4)}</span><span style="color:var(--teal)">${t.title}</span></div>`).join('')}
-        ${p.depts.map(d=>`<div><span class="yr">${d.from_date.slice(0,4)} → ${d.to_date==='9999-01-01'?'nay':d.to_date.slice(0,4)}</span><span style="color:var(--purple)">${d.dept_name}</span></div>`).join('')}
-        <div><span class="yr">Lương đầu</span><span>${money(p.first_salary)} → ${money(p.current.salary)}</span></div>
+        ${rec.t.map(t=>`<div><span class="yr">${n2y(t[1])} → ${n2y(t[2])}</span><span style="color:var(--teal)">${t[0]}</span></div>`).join('')}
+        ${rec.d.map(d=>`<div><span class="yr">${n2y(d[1])} → ${n2y(d[2])}</span><span style="color:var(--purple)">${d[0]}</span></div>`).join('')}
+        <div><span class="yr">Lương đầu</span><span>${money(first)} → ${money(last)}</span></div>
       </div></div>
     </div></div>`;
-  const xs=p.salaries.map(s=>s.from_date.slice(0,7));
   C('c_emp').setOption({grid:{left:52,right:14,top:12,bottom:42},tooltip:{...TT,formatter:q=>q[0].axisValue+'<br><b>'+money(q[0].data)+'</b>'},
-    xAxis:{type:'category',data:xs,...axC,axisLabel:{color:AX,fontSize:9,rotate:45}},yAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:v=>'$'+(v/1000)+'k'},scale:true},
-    series:[{type:'line',data:p.salaries.map(s=>s.salary),step:'end',symbol:'circle',symbolSize:4,lineStyle:{color:'#2563eb',width:2.5},itemStyle:{color:'#2563eb'},
+    xAxis:{type:'category',data:sal.map(s=>n2d(s[1]).slice(0,7)),...axC,axisLabel:{color:AX,fontSize:9,rotate:45}},
+    yAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:v=>'$'+(v/1000)+'k'},scale:true},
+    series:[{type:'line',data:sal.map(s=>s[0]),step:'end',symbol:'circle',symbolSize:4,lineStyle:{color:'#2563eb',width:2.5},itemStyle:{color:'#2563eb'},
       areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'#2563eb33'},{offset:1,color:'#2563eb00'}])}}]},true);
   window.scrollTo({top:200,behavior:'smooth'});
 }
+const d2num=(s)=>Math.round((Date.parse(s+'T00:00:00Z')-EPOCH)/DAYMS);
 
 // ---------------- LỊCH SỬ & KẾ NHIỆM ----------------
+let histPage=1;
 function vHistory(){
   const T=S.th;
   $('#main').innerHTML=`<div class="card"><h3>Lịch sử chức danh & Kế nhiệm</h3>
-    <div class="cap">Chọn chức danh để xem 100 người giữ chức lâu nhất. Bản web hiển thị top 100 mỗi chức danh.</div>
-    <div class="frow" style="display:grid"><div class="fg"><label>Chức danh</label><select id="h-title">${T.titles.map(t=>`<option value="${t.title}"${t.title==='Manager'?' selected':''}>${t.title} (${num(t.ever_held)} người)</option>`).join('')}</select></div></div>
+    <div class="cap">Chọn chức danh để duyệt <b>toàn bộ</b> người từng giữ, 100 người mỗi trang, xếp theo thời gian giữ chức lâu nhất.</div>
+    <div class="frow" style="display:grid">
+      <div class="fg"><label>Chức danh</label><select id="h-title">${T.index.map(t=>`<option value="${t.title}"${t.title==='Manager'?' selected':''}>${t.title} (${num(t.summary.ever_held)} người)</option>`).join('')}</select></div>
+      <div class="fg"><label>Trang</label><select id="h-page"></select></div>
+      <div class="fg"><label>&nbsp;</label><div style="display:flex;gap:6px"><button class="btn gray" id="h-prev">Trước</button><button class="btn gray" id="h-next">Sau</button></div></div>
+    </div>
     <div id="hSum" class="insight" style="margin-top:12px"></div></div>
     <div id="hMgr"></div>
-    <div class="card"><h3>Top giữ chức lâu nhất</h3><div class="tw"><table id="hTbl"></table></div></div>`;
-  const render=()=>{
-    const t=$('#h-title').value,d=T.byTitle[t],s=d.summary;
-    $('#hSum').innerHTML=`Chức "<b>${t}</b>": <b>${num(s.ever_held)}</b> người từng giữ · <b>${num(s.currently_held)}</b> đang giữ · trung bình <b>${s.avg_years_in_title}</b> năm.`;
-    $('#hTbl').innerHTML=`<thead><tr><th>#</th><th>Nhân viên</th><th>Giới</th><th>Từ</th><th>Đến</th><th class="r">Số năm</th></tr></thead>
-      <tbody>${d.people.map((p,i)=>`<tr data-emp="${p.emp_no}"><td class="mono">${i+1}</td><td><b>${p.name}</b></td><td>${p.gender==='M'?'Nam':'Nữ'}</td>
-        <td class="mono">${p.from_date.slice(0,10)}</td><td class="mono">${p.to_date==='9999-01-01'?'nay':p.to_date.slice(0,10)}</td><td class="r">${p.years_in_title}</td></tr>`).join('')}</tbody>`;
+    <div class="card"><h3>Danh sách người giữ chức</h3><div class="tw"><table id="hTbl"></table></div></div>`;
+  const PAGE=100;
+  const render=async()=>{
+    const t=$('#h-title').value;
+    $('#hSum').innerHTML='Đang tải gói dữ liệu chức danh...';
+    let d;try{d=await loadTitle(t);}catch(e){$('#hSum').textContent='Lỗi tải: '+e.message;return;}
+    const s=d.summary,total=Math.max(1,Math.ceil(d.n/PAGE));
+    if(histPage>total)histPage=1;
+    const off=(histPage-1)*PAGE,end=Math.min(off+PAGE,d.n),C_=d.C;
+    $('#hSum').innerHTML=`Chức "<b>${t}</b>": <b>${num(s.ever_held)}</b> người từng giữ · <b>${num(s.currently_held)}</b> đang giữ · trung bình <b>${s.avg_years_in_title}</b> năm ·
+      <b>${num(d.n)}</b> bản ghi, <b>${num(total)}</b> trang.`;
+    const sel=$('#h-page');
+    if(sel.options.length!==total||sel.dataset.t!==t){
+      sel.dataset.t=t;
+      sel.innerHTML=Array.from({length:total},(_,i)=>`<option value="${i+1}">${i*PAGE+1} - ${Math.min((i+1)*PAGE,d.n)}</option>`).join('');
+    }
+    sel.value=histPage;
+    let rows='';
+    for(let i=off;i<end;i++){
+      rows+=`<tr data-emp="${C_.emp_no[i]}"><td class="mono">${i+1}</td>
+        <td><b>${S.meta.dicts.first[C_.fn[i]]} ${S.meta.dicts.last[C_.ln[i]]}</b></td>
+        <td>${C_.gender[i]?'Nam':'Nữ'}</td><td class="mono">${n2d(C_.from[i])}</td>
+        <td class="mono">${C_.to[i]===CURN()?'nay':n2d(C_.to[i])}</td><td class="r">${(C_.years[i]/10).toFixed(1)}</td></tr>`;
+    }
+    $('#hTbl').innerHTML=`<thead><tr><th>#</th><th>Nhân viên</th><th>Giới</th><th>Từ</th><th>Đến</th><th class="r">Số năm</th></tr></thead><tbody>${rows}</tbody>`;
     document.querySelectorAll('#hTbl tr[data-emp]').forEach(tr=>tr.onclick=()=>openEmp(tr.dataset.emp));
     const byD={};T.succession.forEach(r=>{(byD[r.dept]=byD[r.dept]||[]).push(r)});
     $('#hMgr').innerHTML=t==='Manager'?`<div class="card"><h3>Chuỗi kế nhiệm Manager theo phòng <span class="badge">24 NGƯỜI / 9 PHÒNG</span></h3>
       <div class="grid g3">${Object.entries(byD).map(([dept,list])=>`<div><div style="font-weight:700;color:var(--teal);font-size:13px;margin-bottom:5px">${dept}</div>
         ${list.map(r=>`<div class="tl"><div><span class="yr">${r.from_date.slice(0,4)} → ${r.is_current?'nay':r.to_date.slice(0,4)}</span><span>${r.name} <span style="color:var(--mute)">(${r.years}y)</span></span></div></div>`).join('')}</div>`).join('')}</div></div>`:'';
   };
-  $('#h-title').addEventListener('change',render);render();
+  $('#h-title').addEventListener('change',()=>{histPage=1;render()});
+  $('#h-page').addEventListener('change',e=>{histPage=+e.target.value;render()});
+  $('#h-prev').onclick=()=>{if(histPage>1){histPage--;render()}};
+  $('#h-next').onclick=()=>{histPage++;render()};
+  render();
 }
 
 // ---------------- ML & PHÂN KHÚC ----------------
@@ -521,8 +609,23 @@ function vML(){
     <div class="card"><h3>Hành trình nâng cấp mô hình <span class="badge">SO SÁNH</span></h3><div class="cap">Thử nhiều thuật toán, đo trên cùng tập test.</div><div id="c_journey" class="chart"></div></div>
     <div class="card"><h3>Cạm bẫy Accuracy <span class="badge">HIỂU ĐÚNG</span></h3><div class="cap">Đoán "không ai nghỉ" đạt 89,7% mà vô dụng.</div><div id="c_acc" class="chart"></div></div>
     <div class="card"><h3>Phân khúc nhân sự (K-means) <span class="badge">KHÔNG GIÁM SÁT</span></h3><div class="cap">Tỷ lệ nghỉ thực tế theo cụm (nền ${seg.base_churn_pct||'—'}%).</div><div id="c_seg" class="chart"></div></div>
+    <div class="card"><h3>Bản đồ PCA của lực lượng lao động <span class="badge">PCA ${seg.pca_explained?((seg.pca_explained[0]+seg.pca_explained[1])*100).toFixed(0)+'%':''}</span></h3><div class="cap">Giảm chiều xuống 2 trục, tô màu theo cụm.</div><div id="c_pca" class="chart"></div></div>
     <div class="card"><h3>Cấu trúc lương (OLS fair-pay) <span class="badge">R2 ${(sup.salary_model&&sup.salary_model.r2)?sup.salary_model.r2.toFixed(3):'—'}</span></h3><div class="cap">Mỗi yếu tố đóng góp bao nhiêu USD.</div><div id="c_pay" class="chart"></div></div>
   </div>`;
+  // PCA scatter
+  const sc=seg.scatter||[];
+  if(sc.length){
+    const ks=[...new Set(sc.map(p=>p.k??p.cluster))].sort();
+    const PC=['#2563eb','#e0912f','#2e8b57','#c0504d','#5b6bc0','#0891b2','#a8548a'];
+    C('c_pca').setOption({grid:{left:44,right:18,top:30,bottom:28},tooltip:{backgroundColor:'#fff',borderColor:'#e2e8f0',textStyle:{color:'#1e293b'},
+      formatter:p=>`Cụm ${p.seriesName}<br>PC1 ${p.value[0].toFixed(2)} · PC2 ${p.value[1].toFixed(2)}`},
+      legend:{data:ks.map(k=>'Cụm '+(k+1)),textStyle:{color:AX},top:0,itemWidth:10,itemHeight:8},
+      xAxis:{type:'value',...axC,name:'PC1',nameTextStyle:{color:AX,fontSize:10}},
+      yAxis:{type:'value',...axC,name:'PC2',nameTextStyle:{color:AX,fontSize:10}},
+      series:ks.map((k,i)=>({name:'Cụm '+(k+1),type:'scatter',symbolSize:4,large:true,largeThreshold:500,
+        itemStyle:{color:PC[i%PC.length],opacity:.55},
+        data:sc.filter(p=>(p.k??p.cluster)===k).map(p=>[p.x??p.pc1,p.y??p.pc2])}))},true);
+  } else { const el=document.getElementById('c_pca'); if(el)el.innerHTML='<div class="cap" style="padding:20px">Không có dữ liệu scatter.</div>'; }
   C('c_journey').setOption({grid:{left:52,right:18,top:16,bottom:44},tooltip:TT,
     xAxis:{type:'category',data:['Logistic\n24 feat','Deep Net\nMLP','+Feature Eng\n28 feat'],...axC,axisLabel:{color:AX,fontSize:10,lineHeight:13}},
     yAxis:{type:'value',...axC,min:0.55,max:0.62},
@@ -613,9 +716,9 @@ function vSim(){
   $('#main').innerHTML=`<div class="card"><h3>Cỗ máy mô phỏng Chi phí - Năng lực <span class="badge">PRESCRIPTIVE</span></h3>
     <div class="cap">Mô phỏng theo cohort (không phải học máy): già hoá, nghỉ hưu tuổi 60, nghỉ việc, tăng lương, tuyển mới. Trả lời "tôi nên làm gì?".</div>
     <div class="frow" style="display:grid">
-      <div class="fg"><label>Tuyển junior / năm</label><input type="number" id="s-hire" value="0" min="0" max="60000" step="1000"></div>
-      <div class="fg"><label>Mức tăng lương / năm (%)</label><input type="number" id="s-raise" value="4.04" min="0" max="20" step="0.5"></div>
-      <div class="fg"><label>Tỷ lệ nghỉ / năm (%)</label><input type="number" id="s-attr" value="2.62" min="0" max="20" step="0.5"></div>
+      <div class="fg"><label>Tuyển junior / năm</label><div style="display:flex;gap:8px;align-items:center"><input type="range" id="s-hire-r" value="0" min="0" max="40000" step="500" style="flex:1"><input type="number" id="s-hire" value="0" min="0" max="60000" step="500" style="width:88px"></div></div>
+      <div class="fg"><label>Mức tăng lương / năm (%)</label><div style="display:flex;gap:8px;align-items:center"><input type="range" id="s-raise-r" value="4.04" min="0" max="15" step="0.1" style="flex:1"><input type="number" id="s-raise" value="4.04" min="0" max="20" step="0.1" style="width:88px"></div></div>
+      <div class="fg"><label>Tỷ lệ nghỉ / năm (%)</label><div style="display:flex;gap:8px;align-items:center"><input type="range" id="s-attr-r" value="2.62" min="0" max="15" step="0.1" style="flex:1"><input type="number" id="s-attr" value="2.62" min="0" max="20" step="0.1" style="width:88px"></div></div>
       <div class="fg"><label>&nbsp;</label><button class="btn" id="s-run">Chạy mô phỏng</button></div>
     </div>
     <div id="simSum" class="insight" style="margin-top:12px"></div></div>
@@ -652,7 +755,13 @@ function vSim(){
       series:[{name:'LĐ nòng cốt',type:'bar',data:traj.map(t=>t.core),itemStyle:{color:'#2e8b57',borderRadius:[3,3,0,0]},barMaxWidth:22},
         {name:'% nòng cốt',type:'line',yAxisIndex:1,data:traj.map(t=>t.core_pct),smooth:true,lineStyle:{color:'#e0912f',width:2.5},itemStyle:{color:'#e0912f'}}]},true);
   };
-  $('#s-run').onclick=run;['s-hire','s-raise','s-attr'].forEach(id=>$('#'+id).addEventListener('change',run));run();
+  // đồng bộ thanh trượt <-> ô số (kéo trượt khó chính xác nên giữ cả hai)
+  [['s-hire','s-hire-r'],['s-raise','s-raise-r'],['s-attr','s-attr-r']].forEach(([nId,rId])=>{
+    const n=$('#'+nId),r=$('#'+rId);
+    r.addEventListener('input',()=>{n.value=r.value;run()});
+    n.addEventListener('change',()=>{r.value=n.value;run()});
+  });
+  $('#s-run').onclick=run;run();
 }
 
 boot().catch(e=>{console.error(e);$('#bootmsg').textContent='Lỗi tải dữ liệu: '+e.message;});
