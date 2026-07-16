@@ -608,23 +608,51 @@ function vML(){
   <div class="grid g2">
     <div class="card"><h3>Hành trình nâng cấp mô hình <span class="badge">SO SÁNH</span></h3><div class="cap">Thử nhiều thuật toán, đo trên cùng tập test.</div><div id="c_journey" class="chart"></div></div>
     <div class="card"><h3>Cạm bẫy Accuracy <span class="badge">HIỂU ĐÚNG</span></h3><div class="cap">Đoán "không ai nghỉ" đạt 89,7% mà vô dụng.</div><div id="c_acc" class="chart"></div></div>
-    <div class="card"><h3>Phân khúc nhân sự (K-means) <span class="badge">KHÔNG GIÁM SÁT</span></h3><div class="cap">Tỷ lệ nghỉ thực tế theo cụm (nền ${seg.base_churn_pct||'—'}%).</div><div id="c_seg" class="chart"></div></div>
-    <div class="card"><h3>Bản đồ PCA của lực lượng lao động <span class="badge">PCA ${seg.pca_explained?((seg.pca_explained[0]+seg.pca_explained[1])*100).toFixed(0)+'%':''}</span></h3><div class="cap">Giảm chiều xuống 2 trục, tô màu theo cụm.</div><div id="c_pca" class="chart"></div></div>
+    <div class="card"><h3>Tỷ lệ nghỉ theo chân dung <span class="badge">KHÔNG GIÁM SÁT</span></h3><div class="cap">K-means gom nhóm mà KHÔNG dùng nhãn nghỉ; tỷ lệ nghỉ thực tế chỉ phủ lên sau (nền chung ${seg.base_churn_pct||'—'}%).</div><div id="c_seg" class="chart"></div></div>
+    <div class="card"><h3>Bản đồ PCA của lực lượng lao động <span class="badge">PCA ${seg.pca_explained?((seg.pca_explained[0]+seg.pca_explained[1])*100).toFixed(0)+'%':''}</span></h3><div class="cap">Nén 6 đặc trưng xuống 2 trục để nhìn được, tô màu theo chân dung.</div><div id="c_pca" class="chart"></div></div>
     <div class="card"><h3>Cấu trúc lương (OLS fair-pay) <span class="badge">R2 ${(sup.salary_model&&sup.salary_model.r2)?sup.salary_model.r2.toFixed(3):'—'}</span></h3><div class="cap">Mỗi yếu tố đóng góp bao nhiêu USD.</div><div id="c_pay" class="chart"></div></div>
-  </div>`;
-  // PCA scatter
+  </div>
+  <div class="card"><h3>Chân dung 5 nhóm nhân sự do K-means tự tìm ra</h3>
+    <div class="cap">Thuật toán KHÔNG được cho biết ai nghỉ việc - nó chỉ gom những người có hồ sơ sự nghiệp giống nhau (tuổi, thâm niên, lương, tăng lương, thăng chức, cấp bậc). Cột "tỷ lệ nghỉ" là kết quả thực tế phủ lên sau, để xem nhóm nào rủi ro.</div>
+    <div class="tw"><table id="segTbl"></table></div>
+    <div class="insight" style="margin-top:12px"><b>Phát hiện cốt lõi - tồn tại HAI cơ chế giữ chân khác nhau:</b>
+      nhóm <b>Ngôi sao lương cao</b> ở lại nhờ <b>mức lương tuyệt đối</b> (gần $90k), còn nhóm <b>Kỹ sư thăng tiến nhanh</b> ở lại nhờ <b>tốc độ tăng lương</b> (41%) dù lương chỉ ở mức trung bình.
+      Cả hai đều nghỉ ít nhất nhưng vì lý do khác nhau, nên không thể dùng một chính sách giữ chân duy nhất cho cả hai.</div></div>`;
+  // ---- đặt tên chân dung theo đặc điểm nổi bật (suy từ dữ liệu, không phụ thuộc thứ tự cụm) ----
+  const CLS=seg.clusters||[];
+  const pick=(f)=>CLS.length?CLS.reduce((a,b)=>b[f]>a[f]?b:a).cluster:-1;
+  const ctx={hiChurn:pick('churn_pct'),hiSal:pick('salary'),hiGrow:pick('growth_pct')};
+  const persona=(c)=>{
+    if(c.cluster===ctx.hiChurn) return {n:'Người mới, lương trì trệ',d:`Thâm niên chỉ ${c.tenure} năm, lương thấp nhất, tăng chỉ ${c.growth_pct}%`,col:'#c0504d'};
+    if(c.cluster===ctx.hiSal)   return {n:'Ngôi sao lương cao',d:`Lương cao nhất (${money(c.salary)}), chủ yếu ${c.dom_title.value} ở ${c.dom_dept.value}`,col:'#2e8b57'};
+    if(c.cluster===ctx.hiGrow)  return {n:'Kỹ sư thăng tiến nhanh',d:`Tăng lương nhanh nhất (${c.growth_pct}%) dù lương chỉ trung bình`,col:'#0e7c86'};
+    return {n:(c.age>=40?'Kỳ cựu, tiến triển vừa':'Trẻ, tiến triển vừa'),d:`Tuổi TB ${c.age}, lương và tăng trưởng đều ở mức giữa`,col:c.age>=40?'#5b6bc0':'#e0912f'};
+  };
+  const PMAP={}; CLS.forEach(c=>PMAP[c.cluster]=persona(c));
+  $('#segTbl').innerHTML=`<thead><tr><th>Chân dung</th><th class="r">Quy mô</th><th class="r">Tuổi</th><th class="r">Thâm niên</th><th class="r">Lương</th><th class="r">Tăng lương</th><th class="r">Thăng chức</th><th>Chức danh chủ đạo</th><th>Phòng chủ đạo</th><th class="r">Tỷ lệ nghỉ</th><th class="r">Lift</th></tr></thead>
+    <tbody>${CLS.map(c=>{const p=PMAP[c.cluster];return `<tr>
+      <td><b style="color:${p.col}">${p.n}</b><div style="color:var(--mute);font-size:11.5px;white-space:normal;max-width:250px">${p.d}</div></td>
+      <td class="r">${num(c.size)}<div style="color:var(--mute);font-size:11px">${c.pct}%</div></td>
+      <td class="r">${c.age}</td><td class="r">${c.tenure}y</td><td class="r">${money(c.salary)}</td>
+      <td class="r" style="color:${c.growth_pct>=25?'#2e8b57':(c.growth_pct<10?'#c0504d':'#233048')}">${c.growth_pct}%</td>
+      <td class="r">${c.promos}</td>
+      <td>${c.dom_title.value} <span style="color:var(--mute)">${Math.round(c.dom_title.share*100)}%</span></td>
+      <td>${c.dom_dept.value} <span style="color:var(--mute)">${Math.round(c.dom_dept.share*100)}%</span></td>
+      <td class="r"><span class="tag" style="background:${p.col}1a;color:${p.col}">${c.churn_pct}%</span></td>
+      <td class="r" style="color:${c.churn_lift>1?'#c0504d':'#2e8b57'}">${c.churn_lift}x</td></tr>`}).join('')}</tbody>`;
+  // ---- PCA scatter: trong dữ liệu, cụm nằm ở trường "c" (trước đây đoán nhầm là k/cluster -> NaN) ----
   const sc=seg.scatter||[];
   if(sc.length){
-    const ks=[...new Set(sc.map(p=>p.k??p.cluster))].sort();
-    const PC=['#2563eb','#e0912f','#2e8b57','#c0504d','#5b6bc0','#0891b2','#a8548a'];
-    C('c_pca').setOption({grid:{left:44,right:18,top:30,bottom:28},tooltip:{backgroundColor:'#fff',borderColor:'#e2e8f0',textStyle:{color:'#1e293b'},
-      formatter:p=>`Cụm ${p.seriesName}<br>PC1 ${p.value[0].toFixed(2)} · PC2 ${p.value[1].toFixed(2)}`},
-      legend:{data:ks.map(k=>'Cụm '+(k+1)),textStyle:{color:AX},top:0,itemWidth:10,itemHeight:8},
-      xAxis:{type:'value',...axC,name:'PC1',nameTextStyle:{color:AX,fontSize:10}},
-      yAxis:{type:'value',...axC,name:'PC2',nameTextStyle:{color:AX,fontSize:10}},
-      series:ks.map((k,i)=>({name:'Cụm '+(k+1),type:'scatter',symbolSize:4,large:true,largeThreshold:500,
-        itemStyle:{color:PC[i%PC.length],opacity:.55},
-        data:sc.filter(p=>(p.k??p.cluster)===k).map(p=>[p.x??p.pc1,p.y??p.pc2])}))},true);
+    const ks=[...new Set(sc.map(p=>p.c))].sort((a,b)=>a-b);
+    C('c_pca').setOption({grid:{left:46,right:18,top:38,bottom:36},
+      tooltip:{backgroundColor:'#fff',borderColor:'#e2e8f0',textStyle:{color:'#1e293b'},
+        formatter:p=>`<b>${p.seriesName}</b><br>PC1 ${p.value[0].toFixed(2)} · PC2 ${p.value[1].toFixed(2)}`},
+      legend:{data:ks.map(k=>PMAP[k]?PMAP[k].n:'Cụm '+k),textStyle:{color:AX,fontSize:10},top:0,itemWidth:10,itemHeight:8,type:'scroll'},
+      xAxis:{type:'value',...axC,name:'PC1 ('+(seg.pca_explained?(seg.pca_explained[0]*100).toFixed(0):'')+'%)',nameLocation:'middle',nameGap:22,nameTextStyle:{color:AX,fontSize:10}},
+      yAxis:{type:'value',...axC,name:'PC2 ('+(seg.pca_explained?(seg.pca_explained[1]*100).toFixed(0):'')+'%)',nameTextStyle:{color:AX,fontSize:10}},
+      series:ks.map(k=>({name:PMAP[k]?PMAP[k].n:'Cụm '+k,type:'scatter',symbolSize:4,large:true,largeThreshold:500,
+        itemStyle:{color:PMAP[k]?PMAP[k].col:'#94a3b8',opacity:.6},
+        data:sc.filter(p=>p.c===k).map(p=>[p.x,p.y])}))},true);
   } else { const el=document.getElementById('c_pca'); if(el)el.innerHTML='<div class="cap" style="padding:20px">Không có dữ liệu scatter.</div>'; }
   C('c_journey').setOption({grid:{left:52,right:18,top:16,bottom:44},tooltip:TT,
     xAxis:{type:'category',data:['Logistic\n24 feat','Deep Net\nMLP','+Feature Eng\n28 feat'],...axC,axisLabel:{color:AX,fontSize:10,lineHeight:13}},
@@ -636,10 +664,17 @@ function vML(){
     yAxis:{type:'value',...axC,max:100,axisLabel:{color:AX,formatter:'{value}%'}},
     series:[{type:'bar',barWidth:'45%',data:[{value:89.7,itemStyle:{color:'#c0504d'}},{value:76.0,itemStyle:{color:'#1a2b4a'}},{value:56.5,itemStyle:{color:'#94a3b8'}}],
       label:{show:true,position:'top',color:AX,formatter:'{c}%'}}]},true);
-  const cl=(seg.clusters||[]).map((c,i)=>({n:'Cụm '+(i+1),v:c.churn_pct||c.realized_churn_pct||0}));
-  C('c_seg').setOption({grid:{left:44,right:18,top:16,bottom:26},tooltip:TT,
-    xAxis:{type:'category',data:cl.map(c=>c.n),...axC},yAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:'{value}%'}},
-    series:[{type:'bar',barWidth:'55%',data:cl.map(c=>c.v),itemStyle:{color:'#2e8b57',borderRadius:[4,4,0,0]},label:{show:true,position:'top',color:AX,formatter:'{c}%'}}]},true);
+  // cột tô theo màu chân dung + nhãn là tên chân dung (không còn "Cụm 1..5" vô nghĩa)
+  const cl=CLS.map(c=>({n:(PMAP[c.cluster]?PMAP[c.cluster].n:'Cụm '+c.cluster).replace(/, /g,',\n').replace(/ (thăng|lương) /,'\n$1 '),
+    v:c.churn_pct, col:PMAP[c.cluster]?PMAP[c.cluster].col:'#2e8b57'}));
+  C('c_seg').setOption({grid:{left:44,right:18,top:20,bottom:56},
+    tooltip:{...TT,formatter:p=>{const c=CLS[p[0].dataIndex];const pm=PMAP[c.cluster];
+      return `<b style="color:${pm.col}">${pm.n}</b><br>${num(c.size)} người (${c.pct}%)<br>Tỷ lệ nghỉ <b>${c.churn_pct}%</b> · lift ${c.churn_lift}x<br><span style="color:#94a3b8">${pm.d}</span>`}},
+    xAxis:{type:'category',data:cl.map(c=>c.n),...axC,axisLabel:{color:AX,fontSize:9.5,lineHeight:12,interval:0}},
+    yAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:'{value}%'}},
+    series:[{type:'bar',barWidth:'55%',data:cl.map(c=>({value:c.v,itemStyle:{color:c.col,borderRadius:[4,4,0,0]}})),
+      markLine:{silent:true,symbol:'none',data:[{yAxis:seg.base_churn_pct,label:{formatter:'nền '+seg.base_churn_pct+'%',color:AX,fontSize:10}}],lineStyle:{color:'#94a3b8',type:'dashed'}},
+      label:{show:true,position:'top',color:AX,fontSize:10,formatter:'{c}%'}}]},true);
   const f=((sup.salary_model&&sup.salary_model.coefficients)||[]).slice().sort((a,b)=>a.dollar-b.dollar);
   C('c_pay').setOption({grid:{left:130,right:56,top:12,bottom:24},tooltip:TT,
     xAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:v=>'$'+(v/1000).toFixed(0)+'k'}},yAxis:{type:'category',data:f.map(x=>x.name),...axC,splitLine:{show:false},axisLabel:{color:AX,fontSize:9.5}},
