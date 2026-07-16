@@ -1,0 +1,659 @@
+<!DOCTYPE html><html lang="vi"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HR Analytics - Phân tích nhân sự (MySQL employees)</title>
+<meta name="description" content="Dashboard phân tích nhân sự 300.024 nhân viên: KPI, học máy, học sâu, phân tích sống sót.">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<style>
+:root{
+  --ink:#1a2b4a; --teal:#0e7c86; --amber:#e0912f; --green:#2e8b57; --red:#c0504d;
+  --purple:#5b6bc0; --slate:#55607a; --mute:#9aa5b8; --line:#e2e8f0; --pale:#f5f8fc; --bg:#f0f3f8;
+  --card:#fff; --radius:12px; --shadow:0 1px 3px rgba(26,43,74,.07),0 6px 18px rgba(26,43,74,.05);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:#233048;font-size:15px;line-height:1.5}
+a{color:var(--teal)}
+/* ---------- loading ---------- */
+#boot{position:fixed;inset:0;background:var(--ink);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:999;gap:18px;padding:24px;text-align:center}
+#boot h1{font-size:20px;margin:0;font-weight:700}
+#boot p{margin:0;color:#a9bad4;font-size:14px;max-width:460px}
+.bar{width:min(420px,80vw);height:6px;background:#2e4468;border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--teal);transition:width .3s}
+/* ---------- header ---------- */
+header{background:var(--ink);color:#fff;padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;position:sticky;top:0;z-index:50}
+header .brand{font-weight:700;font-size:16px;letter-spacing:.2px}
+header .sub{color:#a9bad4;font-size:12px}
+.pill{margin-left:auto;background:#2e4468;color:#bfd3e8;border-radius:99px;padding:5px 11px;font-size:11.5px;display:flex;gap:6px;align-items:center}
+.pill b{color:#fff}
+.ro{background:#1e5f4a;color:#c8f0dc}
+/* ---------- nav ---------- */
+nav{background:#fff;border-bottom:1px solid var(--line);display:flex;gap:2px;overflow-x:auto;padding:0 8px;position:sticky;top:44px;z-index:49;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
+nav button{flex:0 0 auto;background:none;border:none;padding:13px 14px;font-size:13.5px;color:var(--slate);cursor:pointer;border-bottom:3px solid transparent;font-weight:600;white-space:nowrap;font-family:inherit}
+nav button.on{color:var(--ink);border-bottom-color:var(--teal)}
+/* ---------- layout ---------- */
+main{padding:14px;max-width:1500px;margin:0 auto}
+.card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:14px;margin-bottom:14px}
+.card h3{margin:0 0 2px;font-size:15px;color:var(--ink);font-weight:700}
+.card .cap{color:var(--slate);font-size:12px;margin-bottom:10px}
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:1fr 1fr}
+.g3{grid-template-columns:repeat(3,1fr)}
+@media(max-width:1000px){.g2,.g3{grid-template-columns:1fr}}
+.chart{width:100%;height:300px}
+@media(max-width:640px){.chart{height:250px}}
+/* ---------- kpi ---------- */
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:14px}
+@media(max-width:1100px){.kpis{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:560px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.kpi{background:#fff;border-radius:var(--radius);padding:12px;box-shadow:var(--shadow);border-top:3px solid var(--teal)}
+.kpi.warn{border-top-color:var(--red)}.kpi.amber{border-top-color:var(--amber)}.kpi.good{border-top-color:var(--green)}
+.kpi .lab{font-size:10px;color:var(--mute);text-transform:uppercase;letter-spacing:.7px;font-weight:700}
+.kpi .val{font-size:22px;font-weight:800;color:var(--ink);margin:3px 0 1px;line-height:1.15}
+.kpi .meta{font-size:11px;color:var(--slate)}
+/* ---------- filters ---------- */
+.filters{background:#fff;border-radius:var(--radius);box-shadow:var(--shadow);padding:12px;margin-bottom:14px}
+.ftog{display:none;width:100%;background:var(--pale);border:1px solid var(--line);border-radius:8px;padding:10px;font-weight:700;color:var(--ink);cursor:pointer;font-family:inherit;font-size:14px}
+.frow{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+@media(max-width:760px){.ftog{display:block}.frow{display:none;margin-top:10px}.frow.open{display:grid}}
+.fg label{display:block;font-size:10px;color:var(--mute);text-transform:uppercase;letter-spacing:.6px;font-weight:700;margin-bottom:4px}
+.fg select,.fg input{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:13.5px;color:var(--ink);font-family:inherit}
+.btn{padding:8px 14px;border:none;border-radius:8px;background:var(--teal);color:#fff;font-weight:700;cursor:pointer;font-size:13px;font-family:inherit}
+.btn.gray{background:var(--pale);color:var(--ink);border:1px solid var(--line)}
+/* ---------- insight ---------- */
+.insight{background:#eef4fb;border-left:4px solid var(--teal);border-radius:8px;padding:11px 13px;font-size:13.5px;color:#2a3a4d;margin-bottom:14px}
+.badge{display:inline-block;font-size:10px;font-weight:800;padding:3px 8px;border-radius:99px;background:var(--pale);color:var(--teal);letter-spacing:.5px}
+/* ---------- table ---------- */
+.tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:520px}
+th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute);padding:8px;border-bottom:2px solid var(--line);font-weight:800;white-space:nowrap}
+td{padding:8px;border-bottom:1px solid #f0f3f8;white-space:nowrap}
+tr[data-emp]{cursor:pointer}
+tr[data-emp]:hover{background:var(--pale)}
+td.r{text-align:right;font-variant-numeric:tabular-nums}
+.tag{font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:99px}
+/* ---------- misc ---------- */
+.hidden{display:none!important}
+.mono{font-family:ui-monospace,Consolas,monospace}
+footer{text-align:center;color:var(--mute);font-size:11.5px;padding:20px 14px 34px}
+.prof{display:grid;grid-template-columns:1.3fr 1fr;gap:14px}
+@media(max-width:900px){.prof{grid-template-columns:1fr}}
+.tl{font-size:13px}
+.tl div{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid #f0f3f8}
+.tl .yr{color:var(--mute);min-width:110px;font-size:12px}
+.ps{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:9px;margin:12px 0}
+.ps div{background:var(--pale);border-radius:9px;padding:9px}
+.ps .l{font-size:9.5px;color:var(--mute);text-transform:uppercase;font-weight:700;letter-spacing:.5px}
+.ps .v{font-size:16px;font-weight:800;color:var(--ink)}
+</style></head><body>
+
+<div id="boot">
+  <h1>Đang tải dữ liệu phân tích nhân sự</h1>
+  <p id="bootmsg">Tải gói dữ liệu 240.124 nhân viên (khoảng 4 MB, chỉ tải một lần rồi lưu cache)...</p>
+  <div class="bar"><i id="bootbar"></i></div>
+</div>
+
+<header>
+  <div>
+    <div class="brand">HR Analytics</div>
+    <div class="sub">MySQL employees · 300.024 nhân viên · 1985-2002</div>
+  </div>
+  <div class="pill ro" title="Web tĩnh - không có đường ghi dữ liệu">CHỈ ĐỌC</div>
+  <div class="pill" id="freshPill">—</div>
+</header>
+
+<nav id="nav"></nav>
+<main id="main"></main>
+<footer>
+  Dữ liệu tĩnh xuất từ MySQL <span class="mono">employees</span> · Cập nhật dữ liệu chỉ thực hiện trên máy chủ nội bộ ·
+  <span id="ftime"></span>
+</footer>
+
+<script>
+// ===========================================================================
+//  ENGINE: tải gói dữ liệu cột rồi LỌC/TỔNG HỢP ngay trên trình duyệt.
+//  Không có server, không có DB -> CDN phục vụ file tĩnh, chịu tải vô hạn.
+// ===========================================================================
+const $=(s)=>document.querySelector(s);
+const money=(v)=>'$'+Math.round(v).toLocaleString('en-US');
+const num=(v)=>(+v).toLocaleString('vi-VN');
+const S={meta:null,C:{},st:null,ml:null,th:null,charts:{},profCache:{}};
+const F={dept:'all',gender:'all',title:'all',hireFrom:'',hireTo:'',ageMin:'',ageMax:'',salMin:'',salMax:'',period:'',asof:''};
+
+async function boot(){
+  const bar=$('#bootbar'),msg=$('#bootmsg');
+  const step=(p,t)=>{bar.style.width=p+'%';if(t)msg.textContent=t;};
+  step(8,'Tải cấu trúc dữ liệu...');
+  S.meta=await fetch('data/meta.json').then(r=>r.json());
+  step(18,'Tải gói 240.124 nhân viên (khoảng 4 MB)...');
+  const gz=await fetch('data/workforce.bin.gz').then(r=>r.arrayBuffer());
+  step(55,'Giải nén và dựng bảng dữ liệu...');
+  // Một số CDN tự giải nén .gz (gửi kèm Content-Encoding) -> kiểm tra magic byte
+  // 1f 8b để biết còn nén hay không, tránh giải nén hai lần.
+  let buf=gz; const m=new Uint8Array(gz,0,2);
+  if(m[0]===0x1f&&m[1]===0x8b){
+    try{
+      buf=await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    }catch(e){ msg.textContent='Trình duyệt không hỗ trợ giải nén. Hãy dùng Chrome/Edge/Safari bản mới.'; throw e; }
+  }
+  if(buf.byteLength!==S.meta.rawBytes) console.warn('Kích thước gói lệch so với meta:',buf.byteLength,'vs',S.meta.rawBytes);
+  const T={Uint8:Uint8Array,Uint16:Uint16Array,Int16:Int16Array,Uint32:Uint32Array,Int32:Int32Array};
+  S.meta.layout.forEach(L=>{ const bytes=L.bytes*S.meta.n; S.C[L.name]=new T[L.type](buf.slice(L.offset,L.offset+bytes)); });
+  step(78,'Tải kết quả phân tích và học máy...');
+  [S.st,S.ml,S.th]=await Promise.all([
+    fetch('data/static.json').then(r=>r.json()),
+    fetch('data/ml.json').then(r=>r.json()),
+    fetch('data/titlehist.json').then(r=>r.json()),
+  ]);
+  step(100,'Xong');
+  $('#freshPill').innerHTML='dữ liệu <b>'+new Date(S.meta.built_at).toLocaleDateString('vi-VN')+'</b>';
+  $('#ftime').textContent='xuất lúc '+new Date(S.meta.built_at).toLocaleString('vi-VN');
+  setTimeout(()=>$('#boot').classList.add('hidden'),250);
+  initTabs(); show('overview');
+}
+
+// ---- lọc: trả về mảng chỉ số dòng khớp -----------------------------------
+function idxFilter(){
+  const C=S.C,n=S.meta.n,D=S.meta.dicts;
+  const di=F.dept==='all'?-1:D.depts.findIndex(d=>d.no===F.dept);
+  const ti=F.title==='all'?-1:D.titles.indexOf(F.title);
+  const g=F.gender==='all'?-1:(F.gender==='M'?1:0);
+  const hf=F.hireFrom?+F.hireFrom-1985:-1, ht=F.hireTo?+F.hireTo-1985:-1;
+  const aMin=F.ageMin?+F.ageMin:-1,aMax=F.ageMax?+F.ageMax:-1;
+  const sMin=F.salMin?+F.salMin:-1,sMax=F.salMax?+F.salMax:-1;
+  const out=new Int32Array(n);let k=0;
+  for(let i=0;i<n;i++){
+    if(di>=0&&C.dept[i]!==di)continue;
+    if(ti>=0&&C.title[i]!==ti)continue;
+    if(g>=0&&C.gender[i]!==g)continue;
+    if(hf>=0&&C.hire_year[i]<hf)continue;
+    if(ht>=0&&C.hire_year[i]>ht)continue;
+    if(aMin>=0&&C.age[i]<aMin)continue;
+    if(aMax>=0&&C.age[i]>aMax)continue;
+    if(sMin>=0&&C.salary[i]<sMin)continue;
+    if(sMax>=0&&C.salary[i]>sMax)continue;
+    out[k++]=i;
+  }
+  return out.subarray(0,k);
+}
+const nameOf=(i)=>S.meta.dicts.first[S.C.fn[i]]+' '+S.meta.dicts.last[S.C.ln[i]];
+const deptOf=(i)=>S.meta.dicts.depts[S.C.dept[i]].name;
+const titleOf=(i)=>S.meta.dicts.titles[S.C.title[i]];
+const effAsof=()=>F.asof||(F.period?F.period.split(',')[1]:'');
+const snap=()=>{const a=effAsof();return a&&S.st.asof[a]?S.st.asof[a]:null;};
+
+// ---- tổng hợp client-side (thay cho các API cũ) ---------------------------
+function aggKpis(ix){
+  const sn=snap(); if(sn) return sn.kpis;
+  const C=S.C;let sal=0,age=0,ten=0;
+  for(let j=0;j<ix.length;j++){const i=ix[j];sal+=C.salary[i];age+=C.age[i];ten+=C.tenure[i];}
+  const n=ix.length||1;
+  return {headcount:ix.length,avg_salary:Math.round(sal/n),payroll_b:+(sal/1e9).toFixed(2),
+    avg_age:+(age/n).toFixed(1),avg_tenure:+(ten/n/100).toFixed(1),attrition:S.st.globalAttrition,attrition_kind:'life'};
+}
+const BANDS=['<30','30-34','35-39','40-44','45-49','50+'];
+const bandOf=(a)=>a<30?0:a<35?1:a<40?2:a<45?3:a<50?4:5;
+function aggDemo(ix){
+  const sn=snap(); if(sn) return sn.demographics;
+  const C=S.C,m={};
+  for(let j=0;j<ix.length;j++){const i=ix[j];const k=BANDS[bandOf(C.age[i])]+'|'+(C.gender[i]?'M':'F');m[k]=(m[k]||0)+1;}
+  return Object.entries(m).map(([k,n])=>({age_band:k.split('|')[0],gender:k.split('|')[1],n}));
+}
+function aggComp(ix){
+  const sn=snap(); if(sn) return sn.comp;
+  const C=S.C,m={};
+  for(let j=0;j<ix.length;j++){const i=ix[j];const t=titleOf(i);
+    (m[t]=m[t]||{title:t,n:0,s:0,min:1e9,max:0});const o=m[t];o.n++;o.s+=C.salary[i];
+    if(C.salary[i]<o.min)o.min=C.salary[i];if(C.salary[i]>o.max)o.max=C.salary[i];}
+  return Object.values(m).map(o=>({title:o.title,n:o.n,avg_sal:Math.round(o.s/o.n),min_sal:o.min,max_sal:o.max})).sort((a,b)=>b.avg_sal-a.avg_sal);
+}
+function aggSdist(ix){
+  const sn=snap(); if(sn) return sn.sdist;
+  const C=S.C,m={};
+  for(let j=0;j<ix.length;j++){const b=Math.floor(C.salary[ix[j]]/10000);m[b]=(m[b]||0)+1;}
+  return Object.keys(m).map(Number).sort((a,b)=>a-b).map(b=>({lo:b*10000,n:m[b]}));
+}
+function aggGap(ix){
+  const sn=snap(); if(sn) return sn.gap;
+  const C=S.C,m={};
+  for(let j=0;j<ix.length;j++){const i=ix[j];const d=deptOf(i);
+    (m[d]=m[d]||{name:d,ms:0,mn:0,fs:0,fn:0});const o=m[d];
+    if(C.gender[i]){o.ms+=C.salary[i];o.mn++;}else{o.fs+=C.salary[i];o.fn++;}}
+  return Object.values(m).map(o=>({name:o.name,male:o.mn?Math.round(o.ms/o.mn):null,female:o.fn?Math.round(o.fs/o.fn):null})).sort((a,b)=>a.name<b.name?-1:1);
+}
+function topBy(ix,col,dir,lim,pred){
+  const C=S.C;const a=[];
+  for(let j=0;j<ix.length;j++){const i=ix[j];if(pred&&!pred(i))continue;a.push(i);}
+  a.sort((x,y)=>dir>0?C[col][y]-C[col][x]:C[col][x]-C[col][y]);
+  return a.slice(0,lim);
+}
+function equity(ix){
+  const C=S.C;let under=0,stalled=0;
+  for(let j=0;j<ix.length;j++){const i=ix[j];if(C.fairres[i]<-15000)under++;if(C.growth[i]<100)stalled++;}
+  return {underpaid:under,stalled};
+}
+
+// ===========================================================================
+//  CHARTS
+// ===========================================================================
+const AX='#64748b',SPLIT='#e5e9f0';
+const axC={axisLine:{lineStyle:{color:SPLIT}},axisLabel:{color:AX,fontSize:11},splitLine:{lineStyle:{color:SPLIT,type:'dashed'}}};
+function C(id){const el=document.getElementById(id);if(!el)return null;
+  const inst=S.charts[id];
+  if(inst&&(inst.isDisposed&&inst.isDisposed()||inst.getDom()!==el)){try{inst.dispose()}catch(e){}delete S.charts[id];}
+  if(!S.charts[id])S.charts[id]=echarts.init(el,null,{renderer:'canvas'});
+  return S.charts[id];}
+const TT={trigger:'axis',backgroundColor:'#fff',borderColor:'#e2e8f0',textStyle:{color:'#1e293b'}};
+window.addEventListener('resize',()=>Object.values(S.charts).forEach(c=>{try{c.resize()}catch(e){}}));
+
+// ===========================================================================
+//  TABS
+// ===========================================================================
+const TABS=[['overview','Tổng quan'],['actions','Trung tâm hành động'],['history','Lịch sử & Kế nhiệm'],
+  ['employee','Nhân viên 360'],['ml','ML & Phân khúc'],['dl','Deep Learning Lab'],['adv','Phân tích nâng cao'],['sim','Mô phỏng kịch bản']];
+let CUR='overview';
+function initTabs(){
+  $('#nav').innerHTML=TABS.map(([k,t])=>`<button data-t="${k}">${t}</button>`).join('');
+  document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>show(b.dataset.t));
+}
+function show(t){
+  CUR=t;
+  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  const R={overview:vOverview,actions:vActions,history:vHistory,employee:vEmployee,ml:vML,dl:vDL,adv:vAdv,sim:vSim};
+  $('#main').innerHTML='';R[t]();
+  setTimeout(()=>Object.values(S.charts).forEach(c=>{try{c.resize()}catch(e){}}),80);
+  window.scrollTo(0,0);
+}
+
+// ---------------- TỔNG QUAN ----------------
+function filterBar(){
+  const D=S.meta.dicts;
+  return `<div class="filters">
+    <button class="ftog" onclick="document.querySelector('.frow').classList.toggle('open')">Bộ lọc (chạm để mở)</button>
+    <div class="frow">
+      <div class="fg"><label>Phòng ban</label><select id="f-dept"><option value="all">Tất cả</option>${D.depts.map(d=>`<option value="${d.no}">${d.name}</option>`).join('')}</select></div>
+      <div class="fg"><label>Giới tính</label><select id="f-gender"><option value="all">Tất cả</option><option value="M">Nam</option><option value="F">Nữ</option></select></div>
+      <div class="fg"><label>Chức danh</label><select id="f-title"><option value="all">Tất cả</option>${D.titles.map(t=>`<option value="${t}">${t}</option>`).join('')}</select></div>
+      <div class="fg"><label>Dải tuổi</label><select id="f-age"><option value="">Tất cả</option><option value="0,39">Dưới 40</option><option value="40,44">40-44</option><option value="45,49">45-49</option><option value="50,99">50+</option></select></div>
+      <div class="fg"><label>Dải lương</label><select id="f-sal"><option value="">Tất cả</option><option value="0,59999">Dưới $60k</option><option value="60000,79999">$60k-80k</option><option value="80000,99999">$80k-100k</option><option value="100000,999999">Trên $100k</option></select></div>
+      <div class="fg"><label>Giai đoạn</label><select id="f-period"><option value="">Toàn bộ (1985-2002)</option><option value="1985,1997">Mở rộng (1985-1997)</option><option value="1998,2002">Suy giảm (1998-2002)</option><option value="1985,1991">Bùng nổ (1985-1991)</option></select></div>
+      <div class="fg"><label>&nbsp;</label><button class="btn gray" id="f-reset">Đặt lại</button></div>
+    </div></div>`;
+}
+function bindFilters(){
+  const on=(id,fn)=>{const e=document.getElementById(id);if(e)e.addEventListener('change',fn);};
+  on('f-dept',e=>{F.dept=e.target.value;vOverview(true)});
+  on('f-gender',e=>{F.gender=e.target.value;vOverview(true)});
+  on('f-title',e=>{F.title=e.target.value;vOverview(true)});
+  on('f-age',e=>{const[a,b]=(e.target.value||',').split(',');F.ageMin=a||'';F.ageMax=b||'';vOverview(true)});
+  on('f-sal',e=>{const[a,b]=(e.target.value||',').split(',');F.salMin=a||'';F.salMax=b||'';vOverview(true)});
+  on('f-period',e=>{F.period=e.target.value;vOverview(true)});
+  const r=document.getElementById('f-reset');
+  if(r)r.onclick=()=>{Object.keys(F).forEach(k=>F[k]=(k==='dept'||k==='gender'||k==='title')?'all':'');show('overview')};
+}
+function vOverview(keep){
+  if(!keep){
+    $('#main').innerHTML=filterBar()+`<div id="ovInsight"></div><div class="kpis" id="kpis"></div>
+      <div class="grid g2">
+        <div class="card"><h3>Dòng chảy & Suy giảm nhân sự <span class="badge">CẤU TRÚC</span></h3><div class="cap" id="flowCap">Tuyển vs nghỉ, headcount thật theo năm.</div><div id="c_flow" class="chart"></div></div>
+        <div class="card"><h3>Vách đá nhân khẩu học <span class="badge">KẾ NHIỆM</span></h3><div class="cap">Tháp tuổi theo giới.</div><div id="c_demo" class="chart"></div></div>
+        <div class="card"><h3>Lương theo chức danh <span class="badge">NGHỊCH ĐẢO</span></h3><div class="cap">Manager trả thấp hơn Senior Staff.</div><div id="c_comp" class="chart"></div></div>
+        <div class="card"><h3>Đường cong giữ chân theo cohort <span class="badge">LÒNG TRUNG THÀNH</span></h3><div class="cap">% mỗi lứa tuyển còn ở lại.</div><div id="c_cohort" class="chart"></div></div>
+        <div class="card"><h3>Phân bố lương <span class="badge">CƠ CẤU</span></h3><div class="cap">Số người theo dải lương.</div><div id="c_sdist" class="chart"></div></div>
+        <div class="card"><h3>Chênh lệch lương giới <span class="badge">CÔNG BẰNG</span></h3><div class="cap">Lương TB nam vs nữ theo phòng.</div><div id="c_gap" class="chart"></div></div>
+      </div>`;
+    bindFilters();
+  }
+  const ix=idxFilter(),k=aggKpis(ix),sn=snap(),a=effAsof();
+  const rag=(v,g,b)=>v==null?'':(v>=b?'warn':v<=g?'good':'amber');
+  const cards=[
+    {l:'Headcount',v:num(k.headcount),m:a?('active cuối '+a):'đang làm việc'},
+    {l:'Attrition',v:k.attrition!=null?k.attrition+'%':'—',m:a?('turnover năm '+a):'tích luỹ · mục tiêu <= 12%',rag:rag(+k.attrition,12,18)},
+    {l:'Lương TB',v:money(k.avg_salary),m:a?('lương cuối '+a):'hiện tại'},
+    {l:'Quỹ lương',v:'$'+(+k.payroll_b).toFixed(2)+'B',m:'run-rate/năm'},
+    {l:'Tuổi TB',v:k.avg_age,m:'mục tiêu <= 40',rag:rag(+k.avg_age,40,45)},
+    {l:'Thâm niên TB',v:k.avg_tenure+'y',m:'trí nhớ tổ chức'},
+  ];
+  const cls={warn:'warn',amber:'amber',good:'good'};
+  $('#kpis').innerHTML=cards.map(c=>`<div class="kpi ${cls[c.rag]||''}"><div class="lab">${c.l}</div><div class="val">${c.v}</div><div class="meta">${c.m}</div></div>`).join('');
+  const eq=equity(ix);
+  $('#ovInsight').innerHTML=`<div class="insight"><b>Tóm tắt:</b> ${num(k.headcount)} nhân sự${a?` tại cuối ${a}`:''} · quỹ lương <b>$${(+k.payroll_b).toFixed(1)}B</b> · tuổi TB <b>${k.avg_age}</b>.
+    ${a?`Toàn trang đang lùi về thời điểm cuối <b>${a}</b> (bộ lọc phòng/giới tạm ẩn).`:`<b>${num(eq.underpaid)}</b> người bị trả dưới mô hình lương công bằng, <b>${num(eq.stalled)}</b> người lương trì trệ (tăng dưới 10%).`}</div>`;
+  drawFlow();drawDemo(aggDemo(ix));drawComp(aggComp(ix));drawCohort();drawSdist(aggSdist(ix));drawGap(aggGap(ix));
+}
+function drawFlow(){
+  const all=S.st.flow;let pf=null,pt=null;
+  if(F.period){[pf,pt]=F.period.split(',').map(Number);}
+  const d=F.period?all.filter(r=>r.year>=pf&&r.year<=pt):all;
+  const proj=(S.ml.forecast&&S.ml.forecast.holt_projection)||[];
+  const showP=!F.period&&proj.length>0;
+  const years=d.map(r=>r.year),active=d.map(r=>r.active);
+  const xs=showP?years.concat(proj.map(p=>p.year)):years;
+  let pl=[];if(showP){pl=years.map(()=>null).concat(proj.map(p=>p.active_holt));pl[years.length-1]=active.at(-1);}
+  $('#flowCap').textContent=F.period?`Giai đoạn ${pf}-${pt}: tuyển ${num(d.reduce((a,r)=>a+r.hires,0))} · nghỉ ${num(d.reduce((a,r)=>a+r.leavers,0))}`:'Tuyển vs nghỉ, headcount thật (census) + dự báo Holt.';
+  const se=[{name:'Tuyển',type:'bar',data:d.map(r=>r.hires),itemStyle:{color:'#15803d',borderRadius:[3,3,0,0]},barMaxWidth:16},
+    {name:'Nghỉ',type:'bar',data:d.map(r=>-r.leavers),itemStyle:{color:'#b91c1c',borderRadius:[0,0,3,3]},barMaxWidth:16},
+    {name:'Headcount',type:'line',yAxisIndex:1,data:active,smooth:true,symbol:'circle',symbolSize:5,lineStyle:{color:'#2563eb',width:3},itemStyle:{color:'#2563eb'},
+      areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'#2563eb33'},{offset:1,color:'#2563eb00'}])}}];
+  if(showP)se.push({name:'Dự báo Holt',type:'line',yAxisIndex:1,data:pl,smooth:true,symbol:'none',lineStyle:{color:'#dc2626',width:2.4,type:'dashed'}});
+  C('c_flow').setOption({grid:{left:48,right:52,top:34,bottom:28},tooltip:TT,legend:{data:se.map(s=>s.name),textStyle:{color:AX},top:0,itemWidth:12,itemHeight:8},
+    xAxis:{type:'category',data:xs,...axC},yAxis:[{type:'value',...axC,splitLine:{show:false}},{type:'value',...axC,axisLabel:{color:AX,formatter:v=>(v/1000)+'k'}}],series:se},true);
+}
+function drawDemo(d){
+  const present=BANDS.filter(b=>d.some(x=>x.age_band===b));
+  const m=present.map(b=>{const r=d.find(x=>x.age_band===b&&x.gender==='M');return r?-r.n:0;});
+  const f=present.map(b=>{const r=d.find(x=>x.age_band===b&&x.gender==='F');return r?r.n:0;});
+  C('c_demo').setOption({grid:{left:52,right:18,top:28,bottom:24},tooltip:{...TT,axisPointer:{type:'shadow'},formatter:p=>p.map(x=>x.seriesName+': '+num(Math.abs(x.value))).join('<br>')},
+    legend:{data:['Nam','Nữ'],textStyle:{color:AX},top:0,itemWidth:12,itemHeight:8},
+    xAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:v=>Math.abs(v/1000)+'k'}},yAxis:{type:'category',data:present,...axC,splitLine:{show:false}},
+    series:[{name:'Nam',type:'bar',stack:'g',data:m,itemStyle:{color:'#3b5bdb',borderRadius:[4,0,0,4]},barWidth:'55%'},
+      {name:'Nữ',type:'bar',stack:'g',data:f,itemStyle:{color:'#a8548a',borderRadius:[0,4,4,0]}}]},true);
+}
+function drawComp(d){
+  const s=[...d].sort((a,b)=>a.avg_sal-b.avg_sal);
+  C('c_comp').setOption({grid:{left:110,right:52,top:12,bottom:22},tooltip:{...TT,axisPointer:{type:'shadow'},
+    formatter:p=>{const r=s[p[0].dataIndex];return `<b>${r.title}</b><br>TB ${money(r.avg_sal)}<br>${money(r.min_sal)}-${money(r.max_sal)}<br>n=${num(r.n)}`}},
+    xAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:v=>'$'+v/1000+'k'}},yAxis:{type:'category',data:s.map(r=>r.title),...axC,splitLine:{show:false}},
+    series:[{type:'bar',data:s.map(r=>({value:r.avg_sal,itemStyle:{color:r.title==='Manager'?'#dc2626':(r.title==='Senior Staff'?'#2563eb':'#475569'),borderRadius:[0,5,5,0]}})),
+      barWidth:'58%',label:{show:true,position:'right',color:AX,fontSize:10,formatter:p=>money(p.value)}}]},true);
+}
+function drawCohort(){
+  const a=effAsof();const d=(a&&S.st.asof[a])?S.st.asof[a].cohort:S.st.cohortNow;
+  C('c_cohort').setOption({grid:{left:46,right:18,top:14,bottom:26},tooltip:{...TT,formatter:p=>{const r=d[p[0].dataIndex];return `Lứa <b>${r.cohort}</b><br>${r.pct_active}% còn làm<br>quy mô ${num(r.size)}`}},
+    xAxis:{type:'category',data:d.map(r=>r.cohort),...axC},yAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:'{value}%'},max:100},
+    series:[{type:'line',data:d.map(r=>r.pct_active),smooth:true,symbol:'circle',symbolSize:5,lineStyle:{color:'#0891b2',width:3},itemStyle:{color:'#0891b2'},
+      areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'#0891b244'},{offset:1,color:'#0891b200'}])}}]},true);
+}
+function drawSdist(d){
+  C('c_sdist').setOption({grid:{left:46,right:18,top:14,bottom:30},tooltip:{...TT,axisPointer:{type:'shadow'},
+    formatter:p=>{const lo=d[p[0].dataIndex].lo;return `${money(lo)}-${money(lo+10000)}<br><b>${num(p[0].value)}</b> người`}},
+    xAxis:{type:'category',data:d.map(r=>'$'+(r.lo/1000)+'k'),...axC,axisLabel:{color:AX,fontSize:9.5,interval:1}},
+    yAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:v=>(v/1000)+'k'}},
+    series:[{type:'bar',data:d.map(r=>r.n),barWidth:'80%',itemStyle:{color:new echarts.graphic.LinearGradient(0,1,0,0,[{offset:0,color:'#475569'},{offset:1,color:'#0891b2'}]),borderRadius:[3,3,0,0]}}]},true);
+}
+function drawGap(d){
+  C('c_gap').setOption({grid:{left:48,right:16,top:26,bottom:52},tooltip:{...TT,axisPointer:{type:'shadow'}},
+    legend:{data:['Nam','Nữ'],textStyle:{color:AX},top:0,itemWidth:12,itemHeight:8},
+    xAxis:{type:'category',data:d.map(r=>r.name.replace(' ','\n')),...axC,axisLabel:{color:AX,fontSize:9,interval:0,lineHeight:12}},
+    yAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:v=>'$'+v/1000+'k'},min:60000},
+    series:[{name:'Nam',type:'bar',data:d.map(r=>r.male),itemStyle:{color:'#3b5bdb',borderRadius:[3,3,0,0]},barGap:'-10%',barWidth:'34%'},
+      {name:'Nữ',type:'bar',data:d.map(r=>r.female),itemStyle:{color:'#a8548a',borderRadius:[3,3,0,0]},barWidth:'34%'}]},true);
+}
+
+// ---------------- TRUNG TÂM HÀNH ĐỘNG ----------------
+function riskColor(s){return s>=66?'#dc2626':(s>=40?'#d97706':'#16a34a')}
+function vActions(){
+  const ix=idxFilter(),C_=S.C;
+  const wl=topBy(ix,'risk',1,60);
+  const under=topBy(ix,'fairres',-1,25,i=>C_.fairres[i]<-15000);
+  const over=topBy(ix,'fairres',1,25,i=>C_.fairres[i]>15000);
+  const eq=equity(ix);
+  const row=(i,extra)=>`<tr data-emp="${C_.emp_no[i]}"><td><b>${nameOf(i)}</b></td><td>${titleOf(i)}</td><td>${deptOf(i)}</td>
+    <td class="r">${money(C_.salary[i])}</td>${extra(i)}</tr>`;
+  $('#main').innerHTML=`<div class="insight"><b>Trung tâm hành động:</b> danh sách ưu tiên để quản lý can thiệp.
+    <b>${num(eq.underpaid)}</b> người bị trả dưới mô hình lương công bằng · <b>${num(eq.stalled)}</b> người lương trì trệ.
+    Nhấn một dòng để mở hồ sơ 360.</div>
+  <div class="card"><h3>Watchlist rủi ro nghỉ việc <span class="badge">TOP 60</span></h3>
+    <div class="cap">Xếp theo điểm rủi ro heuristic (tăng lương, thâm niên, cấp bậc, lệch lương).</div>
+    <div class="tw"><table><thead><tr><th>Nhân viên</th><th>Chức danh</th><th>Phòng</th><th class="r">Lương</th><th class="r">Tăng lương</th><th class="r">Rủi ro</th></tr></thead>
+    <tbody>${wl.map(i=>row(i,(i)=>`<td class="r" style="color:${C_.growth[i]<100?'#dc2626':'#16a34a'}">${(C_.growth[i]/10).toFixed(1)}%</td>
+      <td class="r"><span class="tag" style="background:${riskColor(C_.risk[i])}1a;color:${riskColor(C_.risk[i])}">${C_.risk[i]}</span></td>`)).join('')}</tbody></table></div></div>
+  <div class="grid g2">
+    <div class="card"><h3>Bị trả THẤP so với mô hình <span class="badge">GIỮ CHÂN</span></h3><div class="cap">Số dư fair-pay dưới -$15.000.</div>
+      <div class="tw"><table><thead><tr><th>Nhân viên</th><th>Chức danh</th><th>Phòng</th><th class="r">Lương</th><th class="r">Lệch</th></tr></thead>
+      <tbody>${under.map(i=>row(i,(i)=>`<td class="r" style="color:#dc2626">${money(C_.fairres[i])}</td>`)).join('')}</tbody></table></div></div>
+    <div class="card"><h3>Được trả CAO so với mô hình <span class="badge">RÀ SOÁT</span></h3><div class="cap">Số dư fair-pay trên +$15.000.</div>
+      <div class="tw"><table><thead><tr><th>Nhân viên</th><th>Chức danh</th><th>Phòng</th><th class="r">Lương</th><th class="r">Lệch</th></tr></thead>
+      <tbody>${over.map(i=>row(i,(i)=>`<td class="r" style="color:#16a34a">+${money(C_.fairres[i])}</td>`)).join('')}</tbody></table></div></div>
+  </div>`;
+  document.querySelectorAll('tr[data-emp]').forEach(tr=>tr.onclick=()=>openEmp(tr.dataset.emp));
+}
+
+// ---------------- NHÂN VIÊN 360 ----------------
+function vEmployee(){
+  $('#main').innerHTML=`<div class="card"><h3>Tra cứu nhân viên</h3>
+    <div class="cap">Nhập mã hoặc tên. Bản web công khai dựng sẵn hồ sơ đầy đủ cho <b>${S.meta.profileIds.length}</b> nhân sự nổi bật (watchlist, bất thường lương, tăng lương cao).</div>
+    <div class="frow" style="display:grid"><div class="fg" style="grid-column:span 2"><label>Mã hoặc tên</label><input id="empQ" placeholder="ví dụ 10001 hoặc Georgi"></div></div>
+    <div id="sug"></div></div><div id="empBox"></div>`;
+  const q=$('#empQ');
+  q.addEventListener('input',()=>{
+    const s=q.value.trim().toLowerCase();if(s.length<2){$('#sug').innerHTML='';return;}
+    const C_=S.C,hits=[];
+    for(let i=0;i<S.meta.n&&hits.length<12;i++){
+      if(String(C_.emp_no[i]).startsWith(s)||nameOf(i).toLowerCase().includes(s))hits.push(i);
+    }
+    $('#sug').innerHTML=hits.length?`<div class="tw"><table><tbody>${hits.map(i=>`<tr data-emp="${C_.emp_no[i]}"><td><b>${nameOf(i)}</b></td><td class="mono">#${C_.emp_no[i]}</td><td>${titleOf(i)}</td><td>${deptOf(i)}</td><td class="r">${money(C_.salary[i])}</td></tr>`).join('')}</tbody></table></div>`:'<div class="cap">Không tìm thấy.</div>';
+    document.querySelectorAll('#sug tr[data-emp]').forEach(tr=>tr.onclick=()=>openEmp(tr.dataset.emp));
+  });
+}
+async function openEmp(id){
+  if(CUR!=='employee'){show('employee');}
+  const box=$('#empBox')||$('#main');
+  box.innerHTML='<div class="card"><div class="cap">Đang tải hồ sơ...</div></div>';
+  let p=S.profCache[id];
+  if(!p){
+    try{p=await fetch('data/profiles/'+id+'.json').then(r=>{if(!r.ok)throw 0;return r.json()});S.profCache[id]=p;}
+    catch(e){
+      // không có hồ sơ dựng sẵn -> hiển thị tóm tắt từ gói dữ liệu cột
+      const C_=S.C;let idx=-1;for(let i=0;i<S.meta.n;i++)if(C_.emp_no[i]==id){idx=i;break;}
+      if(idx<0){box.innerHTML='<div class="card"><div class="cap">Không tìm thấy nhân viên.</div></div>';return;}
+      box.innerHTML=`<div class="card"><h3>${nameOf(idx)} <span class="mono" style="color:var(--mute);font-weight:400">#${id}</span></h3>
+        <div class="cap">Hồ sơ tóm tắt. Lịch sử lương/chức danh đầy đủ chỉ có trên máy chủ nội bộ (bản web dựng sẵn ${S.meta.profileIds.length} hồ sơ nổi bật).</div>
+        <div class="ps"><div><div class="l">Chức danh</div><div class="v" style="font-size:14px">${titleOf(idx)}</div></div>
+        <div><div class="l">Phòng ban</div><div class="v" style="font-size:14px">${deptOf(idx)}</div></div>
+        <div><div class="l">Lương</div><div class="v">${money(C_.salary[idx])}</div></div>
+        <div><div class="l">Tăng lương</div><div class="v">${(C_.growth[idx]/10).toFixed(1)}%</div></div>
+        <div><div class="l">Thâm niên</div><div class="v">${(C_.tenure[idx]/100).toFixed(1)}y</div></div>
+        <div><div class="l">Tuổi</div><div class="v">${C_.age[idx]}</div></div>
+        <div><div class="l">Rủi ro nghỉ</div><div class="v" style="color:${riskColor(C_.risk[idx])}">${C_.risk[idx]}/100</div></div></div></div>`;
+      return;
+    }
+  }
+  const rc=riskColor(p.risk_score);
+  box.innerHTML=`<div class="card">
+    <h3>${p.name} <span class="mono" style="color:var(--mute);font-weight:400">#${p.emp_no}</span></h3>
+    <div class="cap">${p.gender==='M'?'Nam':'Nữ'} · sinh ${p.birth_date} · tuyển ${p.hire_date}</div>
+    <div class="ps">
+      <div><div class="l">Chức danh</div><div class="v" style="font-size:14px">${p.current.title}</div></div>
+      <div><div class="l">Phòng ban</div><div class="v" style="font-size:14px">${p.current.dept}</div></div>
+      <div><div class="l">Lương</div><div class="v">${money(p.current.salary)}</div></div>
+      <div><div class="l">Tăng lương</div><div class="v" style="color:${p.growth_pct>=25?'#16a34a':(p.growth_pct<10?'#dc2626':'#233048')}">${p.growth_pct}%</div></div>
+      <div><div class="l">Thâm niên</div><div class="v">${p.tenure}y</div></div>
+      <div><div class="l">Rủi ro nghỉ</div><div class="v" style="color:${rc}">${p.risk_score}/100</div></div>
+    </div>
+    <div class="insight">So với mô hình lương công bằng: <b style="color:${p.fair_residual<0?'#dc2626':'#16a34a'}">${p.fair_residual>0?'+':''}${money(p.fair_residual)}</b> · z-score so nhóm ngang hàng <b>${p.peer_z}</b>.</div>
+    <div class="prof">
+      <div><div class="cap"><b>Lịch sử lương</b> (${p.salaries.length} lần điều chỉnh)</div><div id="c_emp" class="chart" style="height:260px"></div></div>
+      <div><div class="cap"><b>Lịch sử nghề nghiệp</b></div><div class="tl">
+        ${p.titles.map(t=>`<div><span class="yr">${t.from_date.slice(0,4)} → ${t.to_date==='9999-01-01'?'nay':t.to_date.slice(0,4)}</span><span style="color:var(--teal)">${t.title}</span></div>`).join('')}
+        ${p.depts.map(d=>`<div><span class="yr">${d.from_date.slice(0,4)} → ${d.to_date==='9999-01-01'?'nay':d.to_date.slice(0,4)}</span><span style="color:var(--purple)">${d.dept_name}</span></div>`).join('')}
+        <div><span class="yr">Lương đầu</span><span>${money(p.first_salary)} → ${money(p.current.salary)}</span></div>
+      </div></div>
+    </div></div>`;
+  const xs=p.salaries.map(s=>s.from_date.slice(0,7));
+  C('c_emp').setOption({grid:{left:52,right:14,top:12,bottom:42},tooltip:{...TT,formatter:q=>q[0].axisValue+'<br><b>'+money(q[0].data)+'</b>'},
+    xAxis:{type:'category',data:xs,...axC,axisLabel:{color:AX,fontSize:9,rotate:45}},yAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:v=>'$'+(v/1000)+'k'},scale:true},
+    series:[{type:'line',data:p.salaries.map(s=>s.salary),step:'end',symbol:'circle',symbolSize:4,lineStyle:{color:'#2563eb',width:2.5},itemStyle:{color:'#2563eb'},
+      areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'#2563eb33'},{offset:1,color:'#2563eb00'}])}}]},true);
+  window.scrollTo({top:200,behavior:'smooth'});
+}
+
+// ---------------- LỊCH SỬ & KẾ NHIỆM ----------------
+function vHistory(){
+  const T=S.th;
+  $('#main').innerHTML=`<div class="card"><h3>Lịch sử chức danh & Kế nhiệm</h3>
+    <div class="cap">Chọn chức danh để xem 100 người giữ chức lâu nhất. Bản web hiển thị top 100 mỗi chức danh.</div>
+    <div class="frow" style="display:grid"><div class="fg"><label>Chức danh</label><select id="h-title">${T.titles.map(t=>`<option value="${t.title}"${t.title==='Manager'?' selected':''}>${t.title} (${num(t.ever_held)} người)</option>`).join('')}</select></div></div>
+    <div id="hSum" class="insight" style="margin-top:12px"></div></div>
+    <div id="hMgr"></div>
+    <div class="card"><h3>Top giữ chức lâu nhất</h3><div class="tw"><table id="hTbl"></table></div></div>`;
+  const render=()=>{
+    const t=$('#h-title').value,d=T.byTitle[t],s=d.summary;
+    $('#hSum').innerHTML=`Chức "<b>${t}</b>": <b>${num(s.ever_held)}</b> người từng giữ · <b>${num(s.currently_held)}</b> đang giữ · trung bình <b>${s.avg_years_in_title}</b> năm.`;
+    $('#hTbl').innerHTML=`<thead><tr><th>#</th><th>Nhân viên</th><th>Giới</th><th>Từ</th><th>Đến</th><th class="r">Số năm</th></tr></thead>
+      <tbody>${d.people.map((p,i)=>`<tr data-emp="${p.emp_no}"><td class="mono">${i+1}</td><td><b>${p.name}</b></td><td>${p.gender==='M'?'Nam':'Nữ'}</td>
+        <td class="mono">${p.from_date.slice(0,10)}</td><td class="mono">${p.to_date==='9999-01-01'?'nay':p.to_date.slice(0,10)}</td><td class="r">${p.years_in_title}</td></tr>`).join('')}</tbody>`;
+    document.querySelectorAll('#hTbl tr[data-emp]').forEach(tr=>tr.onclick=()=>openEmp(tr.dataset.emp));
+    const byD={};T.succession.forEach(r=>{(byD[r.dept]=byD[r.dept]||[]).push(r)});
+    $('#hMgr').innerHTML=t==='Manager'?`<div class="card"><h3>Chuỗi kế nhiệm Manager theo phòng <span class="badge">24 NGƯỜI / 9 PHÒNG</span></h3>
+      <div class="grid g3">${Object.entries(byD).map(([dept,list])=>`<div><div style="font-weight:700;color:var(--teal);font-size:13px;margin-bottom:5px">${dept}</div>
+        ${list.map(r=>`<div class="tl"><div><span class="yr">${r.from_date.slice(0,4)} → ${r.is_current?'nay':r.to_date.slice(0,4)}</span><span>${r.name} <span style="color:var(--mute)">(${r.years}y)</span></span></div></div>`).join('')}</div>`).join('')}</div></div>`:'';
+  };
+  $('#h-title').addEventListener('change',render);render();
+}
+
+// ---------------- ML & PHÂN KHÚC ----------------
+function vML(){
+  const m=S.ml,ch=m.churn_v2||{},seg=m.segmentation||{},sup=m.supervised||{};
+  const up=ch.upgraded_28feat||{},bl=ch.baseline_24feat||{};
+  $('#main').innerHTML=`<div class="insight"><b>Học máy:</b> mô hình dự báo nghỉ việc thiết kế <b>không rò rỉ nhãn</b> (quan sát 1997 → dự báo đến 2002).
+    AUC ${up.auc_test?up.auc_test.toFixed(3):'—'} là con số <b>trung thực</b>; AUC 0,86 trên bộ này gần như chắc chắn do rò rỉ nhãn.</div>
+  <div class="kpis">
+    <div class="kpi"><div class="lab">AUC (test)</div><div class="val">${up.auc_test?up.auc_test.toFixed(3):'—'}</div><div class="meta">khả năng phân biệt</div></div>
+    <div class="kpi"><div class="lab">Lift decile 1</div><div class="val">${up.lift?up.lift.toFixed(2)+'x':'—'}</div><div class="meta">nhắm đúng nhóm rủi ro</div></div>
+    <div class="kpi"><div class="lab">Recall</div><div class="val">${up.cm_top20?(up.cm_top20.recall*100).toFixed(1)+'%':'—'}</div><div class="meta">bắt được người nghỉ</div></div>
+    <div class="kpi"><div class="lab">Accuracy</div><div class="val">${up.cm_top20?(up.cm_top20.accuracy*100).toFixed(1)+'%':'—'}</div><div class="meta">gây hiểu lầm khi mất cân bằng</div></div>
+    <div class="kpi"><div class="lab">Dân số</div><div class="val">${num(ch.population||0)}</div><div class="meta">active tại 1997</div></div>
+    <div class="kpi"><div class="lab">Tỷ lệ nghỉ</div><div class="val">${ch.churn_rate?(ch.churn_rate*100).toFixed(1)+'%':'—'}</div><div class="meta">trong 5 năm</div></div>
+  </div>
+  <div class="grid g2">
+    <div class="card"><h3>Hành trình nâng cấp mô hình <span class="badge">SO SÁNH</span></h3><div class="cap">Thử nhiều thuật toán, đo trên cùng tập test.</div><div id="c_journey" class="chart"></div></div>
+    <div class="card"><h3>Cạm bẫy Accuracy <span class="badge">HIỂU ĐÚNG</span></h3><div class="cap">Đoán "không ai nghỉ" đạt 89,7% mà vô dụng.</div><div id="c_acc" class="chart"></div></div>
+    <div class="card"><h3>Phân khúc nhân sự (K-means) <span class="badge">KHÔNG GIÁM SÁT</span></h3><div class="cap">Tỷ lệ nghỉ thực tế theo cụm (nền ${seg.base_churn_pct||'—'}%).</div><div id="c_seg" class="chart"></div></div>
+    <div class="card"><h3>Cấu trúc lương (OLS fair-pay) <span class="badge">R2 ${(sup.salary_model&&sup.salary_model.r2)?sup.salary_model.r2.toFixed(3):'—'}</span></h3><div class="cap">Mỗi yếu tố đóng góp bao nhiêu USD.</div><div id="c_pay" class="chart"></div></div>
+  </div>`;
+  C('c_journey').setOption({grid:{left:52,right:18,top:16,bottom:44},tooltip:TT,
+    xAxis:{type:'category',data:['Logistic\n24 feat','Deep Net\nMLP','+Feature Eng\n28 feat'],...axC,axisLabel:{color:AX,fontSize:10,lineHeight:13}},
+    yAxis:{type:'value',...axC,min:0.55,max:0.62},
+    series:[{type:'bar',barWidth:'45%',data:[{value:+(bl.auc_test||0.589).toFixed(3),itemStyle:{color:'#94a3b8'}},{value:+(m.dl_churn?m.dl_churn.auc_nn:0.588).toFixed(3),itemStyle:{color:'#0891b2'}},{value:+(up.auc_test||0.595).toFixed(3),itemStyle:{color:'#2e8b57'}}],
+      label:{show:true,position:'top',color:AX,formatter:'{c}'}}]},true);
+  C('c_acc').setOption({grid:{left:44,right:18,top:16,bottom:52},tooltip:TT,
+    xAxis:{type:'category',data:['Đoán "không\nai nghỉ"','Mô hình\n(top 20%)','Ngưỡng 0.5\n(recall cao)'],...axC,axisLabel:{color:AX,fontSize:10,lineHeight:13}},
+    yAxis:{type:'value',...axC,max:100,axisLabel:{color:AX,formatter:'{value}%'}},
+    series:[{type:'bar',barWidth:'45%',data:[{value:89.7,itemStyle:{color:'#c0504d'}},{value:76.0,itemStyle:{color:'#1a2b4a'}},{value:56.5,itemStyle:{color:'#94a3b8'}}],
+      label:{show:true,position:'top',color:AX,formatter:'{c}%'}}]},true);
+  const cl=(seg.clusters||[]).map((c,i)=>({n:'Cụm '+(i+1),v:c.churn_pct||c.realized_churn_pct||0}));
+  C('c_seg').setOption({grid:{left:44,right:18,top:16,bottom:26},tooltip:TT,
+    xAxis:{type:'category',data:cl.map(c=>c.n),...axC},yAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:'{value}%'}},
+    series:[{type:'bar',barWidth:'55%',data:cl.map(c=>c.v),itemStyle:{color:'#2e8b57',borderRadius:[4,4,0,0]},label:{show:true,position:'top',color:AX,formatter:'{c}%'}}]},true);
+  const f=((sup.salary_model&&sup.salary_model.coefficients)||[]).slice().sort((a,b)=>a.dollar-b.dollar);
+  C('c_pay').setOption({grid:{left:130,right:56,top:12,bottom:24},tooltip:TT,
+    xAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:v=>'$'+(v/1000).toFixed(0)+'k'}},yAxis:{type:'category',data:f.map(x=>x.name),...axC,splitLine:{show:false},axisLabel:{color:AX,fontSize:9.5}},
+    series:[{type:'bar',data:f.map(x=>({value:x.dollar,itemStyle:{color:x.dollar>=0?'#2e8b57':'#c0504d'}})),label:{show:true,position:'right',color:AX,fontSize:9.5,formatter:p=>money(p.value)}}]},true);
+}
+
+// ---------------- DEEP LEARNING LAB ----------------
+function vDL(){
+  const m=S.ml,sv=m.survival||{},ae=m.autoencoder||{},dc=m.dl_churn||{},ds=m.dl_salary||{};
+  $('#main').innerHTML=`<div class="insight"><b>Học sâu:</b> mạng nơ-ron <b>không</b> thắng logistic ở bài churn (trần nằm ở dữ liệu),
+    nhưng <b>thắng</b> OLS ở bài lương (lương có tương tác phi tuyến). Đây là đối chiếu chứng minh khi nào học sâu có giá trị.</div>
+  <div class="grid g2">
+    <div class="card"><h3>Churn: Deep Net vs Logistic <span class="badge">NEURAL NET</span></h3><div class="cap">Cùng dữ liệu leakage-free. Bằng nhau → tín hiệu tuyến tính.</div><div id="c_dc" class="chart"></div></div>
+    <div class="card"><h3>Lương: Deep Net vs OLS <span class="badge">REGRESSION</span></h3><div class="cap">Học sâu thắng → có tương tác phi tuyến.</div><div id="c_ds" class="chart"></div></div>
+    <div class="card"><h3>Sống sót theo cấp bậc <span class="badge">KAPLAN-MEIER</span></h3><div class="cap">Senior gần như không nghỉ; Junior rời nhiều nhất.</div><div id="c_sv" class="chart"></div></div>
+    <div class="card"><h3>Nguy cơ nghỉ theo năm thâm niên <span class="badge">HAZARD</span></h3><div class="cap">Đỉnh nguy hiểm = năm ${sv.peak_hazard_year||13}.</div><div id="c_hz" class="chart"></div></div>
+  </div>
+  <div class="card"><h3>Autoencoder - hồ sơ bất thường nhất <span class="badge">DEEP ANOMALY</span></h3>
+    <div class="cap">Kiến trúc ${ae.architecture||'16-16-6-16-16'} · ${num(ae.n_anomalies||0)} hồ sơ vượt ngưỡng p99 (${ae.threshold_p99||'—'}). Điểm cao = tổ hợp hiếm gặp, KHÔNG phải rủi ro nghỉ việc.</div>
+    <div class="tw"><table><thead><tr><th class="r">Điểm</th><th>Nhân viên</th><th>Chức danh</th><th>Phòng</th><th class="r">Tuổi</th><th class="r">Lương</th><th class="r">Tăng lương</th></tr></thead>
+    <tbody>${(ae.top_anomalies||[]).map(a=>`<tr data-emp="${a.emp_no}"><td class="r"><span class="tag" style="background:#c0504d1a;color:#c0504d">${a.score}</span></td>
+      <td><b>${a.name}</b></td><td>${a.title}</td><td>${a.dept}</td><td class="r">${a.age}</td><td class="r">${money(a.salary)}</td><td class="r">${a.growth_pct}%</td></tr>`).join('')}</tbody></table></div></div>`;
+  C('c_dc').setOption({grid:{left:52,right:18,top:16,bottom:26},tooltip:TT,xAxis:{type:'category',data:['Logistic','Neural Net'],...axC},yAxis:{type:'value',...axC,min:0.5,max:0.62},
+    series:[{type:'bar',barWidth:'45%',data:[{value:+(dc.auc_logistic||0).toFixed(3),itemStyle:{color:'#94a3b8'}},{value:+(dc.auc_nn||0).toFixed(3),itemStyle:{color:'#0891b2'}}],label:{show:true,position:'top',color:AX,formatter:'{c}'}}]},true);
+  C('c_ds').setOption({grid:{left:52,right:18,top:16,bottom:26},tooltip:TT,xAxis:{type:'category',data:['OLS','Neural Net'],...axC},yAxis:{type:'value',...axC,min:0.3,max:0.45},
+    series:[{type:'bar',barWidth:'45%',data:[{value:ds.r2_ols,itemStyle:{color:'#94a3b8'}},{value:ds.r2_nn,itemStyle:{color:'#e0912f'}}],label:{show:true,position:'top',color:AX,formatter:'{c}'}}]},true);
+  const bs=sv.by_seniority||[];
+  C('c_sv').setOption({grid:{left:70,right:52,top:16,bottom:26},tooltip:TT,xAxis:{type:'value',max:100,...axC,axisLabel:{color:AX,formatter:'{value}%'}},
+    yAxis:{type:'category',data:bs.map(s=>s.seg),...axC,splitLine:{show:false}},
+    series:[{type:'bar',data:bs.map(s=>({value:+(100*s.S10).toFixed(1),itemStyle:{color:s.seg==='Senior'?'#2e8b57':(s.seg==='Junior'?'#c0504d':'#e0912f')}})),
+      label:{show:true,position:'right',color:AX,formatter:'{c}%'}}]},true);
+  const hz=sv.hazard_by_year||[];
+  C('c_hz').setOption({grid:{left:46,right:18,top:16,bottom:28},tooltip:TT,xAxis:{type:'category',data:hz.map(h=>'N'+h.year),...axC,axisLabel:{color:AX,fontSize:10}},
+    yAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:'{value}%'}},
+    series:[{type:'line',smooth:true,symbol:'circle',data:hz.map(h=>h.hazard_pct),lineStyle:{color:'#c0504d',width:3},itemStyle:{color:'#c0504d'},areaStyle:{color:'rgba(192,80,77,.1)'}}]},true);
+  document.querySelectorAll('tr[data-emp]').forEach(tr=>tr.onclick=()=>openEmp(tr.dataset.emp));
+}
+
+// ---------------- PHÂN TÍCH NÂNG CAO ----------------
+function vAdv(){
+  const m=S.ml,net=m.network||{},st=m.stats||{},fi=m.importance||{},sq=m.sequence||{};
+  const rows=[['Chênh lương giới','t = '+(st.gender_pay?st.gender_pay.t:'—'),st.gender_pay?st.gender_pay.verdict:'—'],
+    ['Cấp bậc → nghỉ việc','chi2 = '+(st.attrition_by_seniority?num(st.attrition_by_seniority.chi2):'—'),st.attrition_by_seniority?st.attrition_by_seniority.verdict:'—'],
+    ['Lương trì trệ → nghỉ','z = '+(st.stalled_vs_churn?st.stalled_vs_churn.z:'—'),st.stalled_vs_churn?st.stalled_vs_churn.verdict:'—'],
+    ['Attrition đồng nhất/phòng','chi2 = '+(st.attrition_by_dept?st.attrition_by_dept.chi2:'—'),st.attrition_by_dept?st.attrition_by_dept.verdict:'—']];
+  $('#main').innerHTML=`<div class="insight"><b>Bài học then chốt:</b> "có ý nghĩa thống kê" (p&lt;0,05) khác "có ý nghĩa thực tế".
+    Với n=300K, mọi khác biệt nhỏ xíu đều có ý nghĩa - phải xem độ lớn hiệu ứng.</div>
+  <div class="grid g2">
+    <div class="card"><h3>Dòng chảy nhân tài nội bộ <span class="badge">GRAPH</span></h3><div class="cap">Net flow theo phòng: dương = phòng "đích", âm = phòng "nguồn".</div><div id="c_net" class="chart"></div></div>
+    <div class="card"><h3>Kiểm định thống kê <span class="badge">HYPOTHESIS TESTS</span></h3><div class="cap">Mọi phát hiện đều kiểm định chính thức kèm p-value.</div>
+      <div class="tw"><table><thead><tr><th>Giả thuyết</th><th>Thống kê</th><th>Kết luận</th></tr></thead>
+      <tbody>${rows.map(r=>`<tr><td>${r[0]}</td><td class="mono">${r[1]}</td><td><b style="color:${String(r[2]).includes('ns')?'#94a3b8':'#c0504d'}">${r[2]}</b></td></tr>`).join('')}</tbody></table></div></div>
+    <div class="card"><h3>Permutation Feature Importance <span class="badge">MODEL-AGNOSTIC</span></h3><div class="cap">Xáo trộn từng biến → đo AUC tụt. Tụt nhiều = quan trọng.</div><div id="c_fi" class="chart"></div></div>
+    <div class="card"><h3>RNN dự báo lương <span class="badge">SEQUENCE</span></h3><div class="cap">So với 2 baseline. RNN chỉ ngang baseline thông minh.</div><div id="c_sq" class="chart"></div></div>
+  </div>`;
+  const f=(net.dept_flow||[]).slice().sort((a,b)=>a.net-b.net);
+  C('c_net').setOption({grid:{left:120,right:52,top:14,bottom:26},tooltip:TT,xAxis:{type:'value',...axC},
+    yAxis:{type:'category',data:f.map(x=>x.dept),...axC,splitLine:{show:false},axisLabel:{color:AX,fontSize:10}},
+    series:[{type:'bar',data:f.map(x=>({value:x.net,itemStyle:{color:x.net>=0?'#2e8b57':'#c0504d'}})),label:{show:true,position:'right',color:AX,fontSize:10,formatter:p=>(p.value>=0?'+':'')+p.value}}]},true);
+  const im=(fi.importance||[]).slice().reverse();
+  C('c_fi').setOption({grid:{left:130,right:52,top:14,bottom:26},tooltip:TT,xAxis:{type:'value',...axC},
+    yAxis:{type:'category',data:im.map(x=>x.feature),...axC,splitLine:{show:false},axisLabel:{color:AX,fontSize:10}},
+    series:[{type:'bar',data:im.map(x=>({value:x.auc_drop,itemStyle:{color:x.auc_drop>0.01?'#c0504d':'#94a3b8'}})),label:{show:true,position:'right',color:AX,fontSize:10,formatter:p=>p.value}}]},true);
+  C('c_sq').setOption({grid:{left:56,right:18,top:16,bottom:44},tooltip:TT,
+    xAxis:{type:'category',data:['RNN','Naive\nlặp cuối','Naive\ncuối+tăng'],...axC,axisLabel:{color:AX,fontSize:10,lineHeight:13}},
+    yAxis:{type:'value',...axC,axisLabel:{color:AX,formatter:v=>'$'+(v/1000)+'k'}},
+    series:[{type:'bar',barWidth:'48%',data:[{value:sq.mae_rnn,itemStyle:{color:'#0891b2'}},{value:sq.mae_naive_lastvalue,itemStyle:{color:'#94a3b8'}},{value:sq.mae_naive_lastplusraise,itemStyle:{color:'#2e8b57'}}],
+      label:{show:true,position:'top',color:AX,formatter:p=>'$'+num(p.value)}}]},true);
+}
+
+// ---------------- MÔ PHỎNG KỊCH BẢN ----------------
+const SIM={ENTRY:52971,RAISE:4.04,ATTR:2.62,RETIRE:60,HIRE_AGE:25};
+function vSim(){
+  $('#main').innerHTML=`<div class="card"><h3>Cỗ máy mô phỏng Chi phí - Năng lực <span class="badge">PRESCRIPTIVE</span></h3>
+    <div class="cap">Mô phỏng theo cohort (không phải học máy): già hoá, nghỉ hưu tuổi 60, nghỉ việc, tăng lương, tuyển mới. Trả lời "tôi nên làm gì?".</div>
+    <div class="frow" style="display:grid">
+      <div class="fg"><label>Tuyển junior / năm</label><input type="number" id="s-hire" value="0" min="0" max="60000" step="1000"></div>
+      <div class="fg"><label>Mức tăng lương / năm (%)</label><input type="number" id="s-raise" value="4.04" min="0" max="20" step="0.5"></div>
+      <div class="fg"><label>Tỷ lệ nghỉ / năm (%)</label><input type="number" id="s-attr" value="2.62" min="0" max="20" step="0.5"></div>
+      <div class="fg"><label>&nbsp;</label><button class="btn" id="s-run">Chạy mô phỏng</button></div>
+    </div>
+    <div id="simSum" class="insight" style="margin-top:12px"></div></div>
+  <div class="grid g2">
+    <div class="card"><h3>Quỹ lương & Quy mô nhân sự</h3><div id="c_sim1" class="chart"></div></div>
+    <div class="card"><h3>Năng lực nòng cốt (lao động 30-55 tuổi)</h3><div id="c_sim2" class="chart"></div></div>
+  </div>`;
+  const run=()=>{
+    const hire=Math.max(0,+$('#s-hire').value||0),raise=Math.max(0,+$('#s-raise').value||0),attr=Math.max(0,+$('#s-attr').value||0)/100;
+    let coh=S.st.cohorts.map(c=>({...c}));
+    const shares={};let tot=0;coh.forEach(c=>{shares[c.dept]=(shares[c.dept]||0)+c.n;tot+=c.n});
+    Object.keys(shares).forEach(d=>shares[d]/=tot);
+    const traj=[],snapT=(y)=>{let hc=0,pay=0,core=0,ageS=0;
+      coh.forEach(c=>{hc+=c.n;pay+=c.tot;ageS+=c.age*c.n;if(c.age>=30&&c.age<=55)core+=c.n});
+      return{year:y,headcount:Math.round(hc),payroll_b:+(pay/1e9).toFixed(2),core:Math.round(core),core_pct:hc?+(100*core/hc).toFixed(1):0,avg_age:hc?+(ageS/hc).toFixed(1):0}};
+    traj.push(snapT(2002));
+    for(let i=1;i<=13;i++){
+      coh=coh.map(c=>({...c,age:c.age+1})).filter(c=>c.age<SIM.RETIRE)
+        .map(c=>({...c,n:c.n*(1-attr),tot:c.tot*(1-attr)*(1+raise/100)}));
+      if(hire>0)Object.entries(shares).forEach(([d,s])=>coh.push({dept:d,age:SIM.HIRE_AGE,n:hire*s,tot:hire*s*SIM.ENTRY}));
+      traj.push(snapT(2002+i));
+    }
+    const e=traj.at(-1),b=traj[0];
+    $('#simSum').innerHTML=`Đến <b>${e.year}</b>: headcount <b>${num(e.headcount)}</b> (${((e.headcount/b.headcount-1)*100).toFixed(0)}%) ·
+      quỹ lương <b>$${e.payroll_b}B</b> (${((e.payroll_b/b.payroll_b-1)*100).toFixed(0)}%) · năng lực nòng cốt <b>${e.core_pct}%</b> · tuổi TB <b>${e.avg_age}</b>.
+      ${hire===0?'<b style="color:#c0504d">Chính sách hiện tại (tuyển 0): quỹ lương vẫn phình dù mất người - đúng cái bẫy báo cáo chỉ ra.</b>':''}`;
+    const ys=traj.map(t=>t.year);
+    C('c_sim1').setOption({grid:{left:52,right:52,top:30,bottom:26},tooltip:TT,legend:{data:['Quỹ lương ($tỷ)','Headcount'],textStyle:{color:AX},top:0,itemWidth:12,itemHeight:8},
+      xAxis:{type:'category',data:ys,...axC},yAxis:[{type:'value',...axC,axisLabel:{color:AX,formatter:v=>'$'+v+'B'}},{type:'value',...axC,axisLabel:{color:AX,formatter:v=>(v/1000).toFixed(0)+'k'},splitLine:{show:false}}],
+      series:[{name:'Quỹ lương ($tỷ)',type:'line',data:traj.map(t=>t.payroll_b),smooth:true,lineStyle:{color:'#c0504d',width:3},itemStyle:{color:'#c0504d'},areaStyle:{color:'rgba(192,80,77,.08)'}},
+        {name:'Headcount',type:'line',yAxisIndex:1,data:traj.map(t=>t.headcount),smooth:true,lineStyle:{color:'#2563eb',width:2.5,type:'dashed'},itemStyle:{color:'#2563eb'}}]},true);
+    C('c_sim2').setOption({grid:{left:52,right:52,top:30,bottom:26},tooltip:TT,legend:{data:['LĐ nòng cốt','% nòng cốt'],textStyle:{color:AX},top:0,itemWidth:12,itemHeight:8},
+      xAxis:{type:'category',data:ys,...axC},yAxis:[{type:'value',...axC,axisLabel:{color:AX,formatter:v=>(v/1000).toFixed(0)+'k'}},{type:'value',...axC,max:100,axisLabel:{color:AX,formatter:'{value}%'},splitLine:{show:false}}],
+      series:[{name:'LĐ nòng cốt',type:'bar',data:traj.map(t=>t.core),itemStyle:{color:'#2e8b57',borderRadius:[3,3,0,0]},barMaxWidth:22},
+        {name:'% nòng cốt',type:'line',yAxisIndex:1,data:traj.map(t=>t.core_pct),smooth:true,lineStyle:{color:'#e0912f',width:2.5},itemStyle:{color:'#e0912f'}}]},true);
+  };
+  $('#s-run').onclick=run;['s-hire','s-raise','s-attr'].forEach(id=>$('#'+id).addEventListener('change',run));run();
+}
+
+boot().catch(e=>{console.error(e);$('#bootmsg').textContent='Lỗi tải dữ liệu: '+e.message;});
+</script></body></html>
